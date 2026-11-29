@@ -3,7 +3,7 @@ Scope is fixed: sign-in, read conversations, send a chat message. Never posts, b
 import re
 
 from ..core.errors import UsageError
-from . import browser, offers, olx
+from . import browser, offers, olx, photos
 
 MAX_TEXT = 5000  # chat bundle 2026-11: "You can only write up to 5000 characters per message"
 
@@ -38,6 +38,7 @@ def message_text(text, stdin):
     return text
 
 
+PHOTO = "\U0001F4F7"  # TSV marker: PHOTO<n> in a thread row's text = n photos in that bubble
 _SENT_BY = re.compile(r"^(?:mensagem (?:enviada por|de)|message (?:sent by|from)|wiadomość (?:wysłana przez|od))\s+", re.I)
 
 
@@ -57,14 +58,37 @@ def msg_send(cfg, ref, text, s):
 
 
 def msg_thread(cfg, s, ref=None, conversation=None):
+    return _thread(cfg, s, ref, conversation)[1:]
+
+
+def _thread(cfg, s, ref, conversation):
+    """-> (listing offer or {}, conversation id, rows)."""
     o, seller = {}, None
     if ref:
         o, s = listing(ref, s)
         seller = (o.get("user") or {}).get("name")
     r = browser.run(cfg, "msg_list", {"id": o.get("id"), "url": o.get("url"), "conversation": conversation}, olx.SITES[s])
     conv = r.get("conversation") or conversation
-    return conv, [{"conversation": conv, "from": _who(m, seller), "time": m.get("time"), "text": m.get("text"),
-                   "label": m.get("who")} for m in r.get("messages") or []]
+    return o, conv, [{"conversation": conv, "from": _who(m, seller), "time": m.get("time"), "text": _text(m),
+                       "photos": m.get("photos") or [], "label": m.get("who")} for m in r.get("messages") or []]
+
+
+def _text(m):
+    """Photo bubbles: 'PHOTO<n> text' (the bubble's own '+N' overflow tile is not text)."""
+    n = len(m.get("photos") or [])
+    text = (m.get("text") or "").strip()
+    return " ".join(x for x in (f"{PHOTO}{n}" if n else "", text) if x)
+
+
+def msg_photos(cfg, s, ref=None, conversation=None, out_dir=None):
+    """Photos the other side sent in one thread, oldest first -> (dir, rows {n, path, bytes, skipped, time, url}).
+    The CDN links are signed for ~1 h from the page load: fetched right after the thread is read."""
+    o, conv, rows = _thread(cfg, s, ref, conversation)
+    key = o.get("id") or conv
+    got = [(m, u) for m in rows if m["from"] != "me" for u in m["photos"]]
+    d = out_dir or f"olx-chat-{key}"
+    files = photos.save([(n, u) for n, (_, u) in enumerate(got, 1)], d, key)
+    return d, [{**f, "time": m["time"]} for f, (m, _) in zip(files, got)]
 
 
 def msg_inbox(cfg, s, limit=25):

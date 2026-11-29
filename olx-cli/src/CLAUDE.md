@@ -22,7 +22,7 @@ Keep this file one screen. Entry `olx.py` → `src/main.py:main`. Python 3.9+, s
 | `api/olx.py` | sites, endpoint helpers (offers, offer, geo, search-categories, home/ad HTML), URL → id |
 | `api/offers.py` | price kinds, row, paging + promoted drop + `--must`, lookup, markdown card |
 | `api/query.py` · `categories.py` | search flags → offers params (names → ids) · category tree from home `__PRERENDERED_STATE__`, cache, resolve |
-| `api/photos.py` | full-size photo links, download (`http.get(want="bytes")`), contact sheet via ffmpeg subprocess if on PATH |
+| `api/photos.py` | full-size photo links, download (`http.get(want="bytes")`), chat photos `save` (keeps existing), contact sheet via ffmpeg subprocess if on PATH |
 | `api/watch.py` · `notify.py` | saved searches, seen state, new + drop · claude-tg message, failure de-dup |
 | `api/browser.py` · `account.py` · `js/` | Chrome launch/attach, run-code, result → exit code, dumps · refs → rows · one JS per action + `prelude.js` (selectors, `// live <date>` notes) |
 | `commands/<area>/<cmd>.py` | argparse + orchestration, < ~60 lines |

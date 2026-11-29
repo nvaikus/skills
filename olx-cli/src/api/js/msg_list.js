@@ -3,7 +3,7 @@
       const u = await openChat();
       if (u) return u;
       step = 'read-conversation';
-      return {status: 'ok', conversation: conversationId(), messages: await readThread()};
+      return {status: 'ok', conversation: conversationId(), messages: await readThread(true)};
     }
     step = 'open-inbox';
     await openInbox();

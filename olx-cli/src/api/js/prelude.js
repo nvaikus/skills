@@ -93,15 +93,47 @@
 
   // ---- conversation (chat bundle 2026-11-15: bubbles carry data-testid sent-message | received-message with an
   // aria-label naming the sender; text in [data-testid=message]; [data-testid=message-status-label] = the time,
-  // or a sending / undelivered / read note on own messages). UNVERIFIED on a signed-in page: check DOM order.
-  async function readThread() {
-    return await page.evaluate(sel => [...document.querySelectorAll(sel)].map(b => {
-      const t = b.querySelector('[data-testid=message]');
+  // or a sending / undelivered / read note on own messages). live 2026-11-29: DOM order = oldest first.
+  // live 2026-11-29 photo bubble: a grid of up to 4 tiles img[data-testid=image-attachment] (src = full-size signed
+  // apollo URL .../v1/files/<jwt>/image, no cookies needed, JWT exp ~1 h after page load; data-filename) inside
+  // [data-testid=message], text after it; more than 4 -> the 4th tile carries h4[data-testid=show-more-images] "+N"
+  // (total = 3 + N) and the rest exist only in the gallery its click opens: [data-testid=gallery] with
+  // img[data-testid=gallery-image] per photo of that message, [data-testid=gallery-total-items]; Escape does not
+  // close it, its first button (X) does. The time label is empty on a photo bubble.
+  async function readThread(allPhotos) {
+    const msgs = await page.evaluate(sel => [...document.querySelectorAll(sel)].map(b => {
+      const t = b.querySelector('[data-testid=message]') || b;
       const label = b.querySelector('[data-testid=message-status-label]');
+      const imgs = [...b.querySelectorAll('[data-testid=image-attachment]')];
+      const more = b.querySelector('[data-testid=show-more-images]');
+      let text = t.innerText;
+      const grid = imgs.length && imgs[0].parentElement && imgs[0].parentElement.parentElement;
+      if (grid && t.contains(grid)) text = text.replace(grid.innerText, '');
+      const extra = more ? parseInt(more.textContent.replace(/\D/g, ''), 10) || 0 : 0;
       return {mine: b.getAttribute('data-testid') === 'sent-message', who: (b.getAttribute('aria-label') || '').trim(),
-              time: label ? label.textContent.replace(/\s+/g, ' ').trim() : '',
-              text: (t ? t.innerText : b.innerText).trim()};
+              time: label ? label.textContent.replace(/\s+/g, ' ').trim() : '', text: text.trim(),
+              photos: imgs.map(i => i.src), total: more ? imgs.length - 1 + extra : imgs.length};
     }), SEL.bubble);
+    if (!allPhotos) return msgs;
+    for (let i = 0; i < msgs.length; i++) {
+      if (msgs[i].photos.length >= msgs[i].total) continue;
+      msgs[i].photos = await galleryPhotos(page.locator(SEL.bubble).nth(i), msgs[i].total);
+    }
+    return msgs;
+  }
+
+  async function galleryPhotos(bubble, total) {
+    step = 'open-gallery';
+    await tap(bubble.locator('[data-testid=show-more-images]').first());
+    const gal = page.locator('[data-testid=gallery]').first();
+    const srcs = await waitFor(async () => {
+      const s = await page.locator('[data-testid=gallery] [data-testid=gallery-image]').evaluateAll(es => es.map(e => e.src));
+      return s.length >= total ? s : null;
+    }, T.el, `gallery with ${total} photos`);
+    step = 'close-gallery';
+    await tap(gal.locator('button').first());
+    await waitFor(async () => !(await gal.count()), 5000, 'gallery closed');
+    return srcs;
   }
 
   function conversationId() {

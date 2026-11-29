@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from support import ROOT, fixture, run, write_config  # noqa: E402  (sets the test environment first)
+from support import ROOT, TMP, fixture, run, write_config  # noqa: E402  (sets the test environment first)
 from test_cli import Base  # noqa: E402
 
 from src.api import account, browser  # noqa: E402
@@ -82,7 +82,7 @@ class TestBrowser(AccountBase):
         self.assertIn("/myaccount/answers/?my_ads=0", (browser.JS / "prelude.js").read_text())
 
     def test_help(self):
-        for cmd in ("login", "msg send", "msg list"):
+        for cmd in ("login", "msg send", "msg list", "msg photos"):
             rc, out, _ = run(*cmd.split(), "-h")
             self.assertEqual(rc, 0, cmd)
             self.assertIn("usage: olx", out)
@@ -235,6 +235,48 @@ class TestMsg(AccountBase):
         self.assertIn("no messages", err)
         self.assertEqual(self.fake.calls, [])
         self.assertEqual(fake.params("msg_list")["conversation"], "c9")
+
+    PHOTO_MSGS = [{"mine": True, "who": "A tua mensagem", "time": "10:00", "text": "Fotos?",
+                   "photos": ["https://ireland.apollo.olxcdn.com/v1/files/mine/image"]},
+                  {"mine": False, "who": "Mensagem enviada por MiguelR", "time": "", "text": "Sim",
+                   "photos": [f"https://ireland.apollo.olxcdn.com/v1/files/j{i}/image" for i in (1, 2)]},
+                  {"mine": False, "who": "Mensagem enviada por MiguelR", "time": "11:00", "text": "",
+                   "photos": ["https://ireland.apollo.olxcdn.com/v1/files/j3/image"]}]
+
+    def test_thread_photos_marker_and_links(self):
+        self.pw(results={"msg_list": {"status": "ok", "conversation": "c9", "messages": self.PHOTO_MSGS}})
+        rc, out, _ = run("msg", "list", "--conversation", "c9")
+        self.assertEqual(rc, 0)
+        self.assertEqual([r["text"] for r in self.tsv(out)], ["\U0001F4F71 Fotos?", "\U0001F4F72 Sim", "\U0001F4F71"])
+        rc, out, _ = run("msg", "list", "--conversation", "c9", "-j")
+        self.assertEqual(len(json.loads(out)[1]["photos"]), 2)
+
+    def test_msg_photos_theirs_only_and_skips_existing(self):
+        fake = self.pw(results={"msg_list": {"status": "ok", "conversation": "c9", "messages": self.PHOTO_MSGS}})
+        d = Path(TMP) / "chat-photos"
+        rc, out, err = run("msg", "photos", "674669746", "-o", str(d))
+        self.assertEqual(rc, 0, err)
+        rows = self.tsv(out)
+        self.assertEqual([Path(r["path"]).name for r in rows], [f"674669746-0{i}.jpg" for i in (1, 2, 3)])
+        self.assertTrue(Path(rows[2]["path"]).read_bytes().endswith(b"/j3/image"))
+        self.assertIsNone(fake.params("msg_list")["conversation"])
+        cdn = lambda: [c for c in self.fake.calls if c["want"] == "bytes"]  # noqa: E731
+        self.assertEqual(len(cdn()), 3)
+        rc, out, err = run("msg", "photos", "674669746", "-o", str(d), "-j")
+        self.assertEqual((rc, len(cdn())), (0, 3))
+        self.assertTrue(all(r["skipped"] for r in json.loads(out)))
+        self.assertIn("3 already in", err)
+
+    def test_msg_photos_needs_one_ref(self):
+        self.pw()
+        self.assertEqual(run("msg", "photos")[0], 2)
+        self.assertEqual(run("msg", "photos", "674669746", "--conversation", "c9")[0], 2)
+
+    def test_gallery_read_for_overflow_tile(self):
+        js = (browser.JS / "prelude.js").read_text()
+        for sel in ("image-attachment", "show-more-images", "gallery-image"):
+            self.assertIn(sel, js)
+        self.assertIn("readThread(true)", (browser.JS / "msg_list.js").read_text())
 
     def test_inbox_rows(self):
         rows = [{"conversation": "c9", "from": "Helder", "ad": "Bicicleta", "last": "Sim", "last_by": "them",

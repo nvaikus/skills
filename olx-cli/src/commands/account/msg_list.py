@@ -9,7 +9,9 @@ EPILOG = """examples:
   olx msg list --conversation abc123  # by the inbox's conversation column (no listing lookup)
 
 Inbox: when = the site's own date text (time today, 'Ontem', dd/mm); unread = bold row.
-Thread rows: from = me | the seller's name; time as the site shows it; -j adds label (the bubble's aria text).
+Thread rows: from = me | the seller's name; time as the site shows it (empty on photo bubbles);
+text starts with 📷N when the bubble has N photos; -j adds photos (full-size links, signed ~1 h: olx msg photos
+downloads them) and label (the bubble's aria text).
 No conversation yet with that listing -> no rows.
 """
 

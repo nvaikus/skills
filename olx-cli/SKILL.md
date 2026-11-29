@@ -21,6 +21,7 @@ olx watch run [--notify]                              # only NEW listings + pric
 olx login                                             # signed in? else opens OLX sign-in, exit 5
 olx msg send 674669746 "Ainda está disponível?"       # to the listing's seller, verified; text or stdin
 olx msg list [--id ID | --conversation CID]           # inbox (last_by=them = answered) or one thread
+olx msg photos ID|URL [-o DIR] | --conversation CID   # download the photos the other side sent; prints n, path, bytes
 ```
 
 ## Account (browser)
@@ -29,7 +30,7 @@ olx msg list [--id ID | --conversation CID]           # inbox (last_by=them = an
 
 ## Contract
 
-- stdout TSV (`-j` JSON with more fields: price_value, price_kind, seller, photos, created/refreshed..., `--fields a,b`, `--no-header`); stderr `# ` notes; `show` prints markdown; `photos` prints n, path, bytes (default dir `./olx-<id>`).
+- stdout TSV (`-j` JSON with more fields: price_value, price_kind, seller, photos, created/refreshed..., `--fields a,b`, `--no-header`); stderr `# ` notes; `show` prints markdown; `photos` prints n, path, bytes (default dir `./olx-<id>`); thread rows: `📷N` in text = N photos (`-j` photos = links, signed ~1 h), `msg photos` keeps files already there (default dir `./olx-chat-<id>`).
 - Exit `0` ok (account actions: outcome verified on the page) · `1` OLX/network/browser failure · `2` usage, unknown name, listing not found, chat disabled · `3` OLX broke: blocked (403/captcha) or JSON changed → read `references/traps.md` "When it breaks" · `5` sign-in or captcha waits on the user.
 - Price column: number in the site currency, `N neg` = negotiable, `swap` / `free` / `ask` (no number), `-` none.
 - OLX's query is fuzzy (matches word forms and unrelated categories): add `--category` and/or `--must` when results drift.

@@ -34,7 +34,7 @@ class FakeOlx:
         if u.path in self.fail:
             raise self.fail[u.path]
         if want == "bytes":
-            assert "olxcdn.com" in u.netloc and ";s=" in url, url
+            assert "olxcdn.com" in u.netloc and (";s=" in url or url.endswith("/image")), url  # listing | chat photo
             return b"\xff\xd8jpeg " + url.encode()
         if u.path == SEARCH:
             return self.pages(params) if self.pages else copy.deepcopy(self.search)

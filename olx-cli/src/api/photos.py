@@ -44,6 +44,23 @@ def download(o, out_dir, limit=None):
     return rows, missing
 
 
+def save(todo, out_dir, stem):
+    """[(n, url)] -> rows {n, path, bytes, url, skipped} as <dir>/<stem>-NN.jpg; a file already there (non-empty)
+    is kept, not fetched again (chat links are re-signed on every page load, so the name is the identity)."""
+    d = Path(out_dir).expanduser()
+    d.mkdir(parents=True, exist_ok=True)
+    rows = []
+    for n, url in todo:
+        p = d / f"{stem}-{n:02d}.jpg"
+        if p.is_file() and p.stat().st_size:
+            rows.append({"n": n, "path": str(p), "bytes": p.stat().st_size, "url": url, "skipped": True})
+            continue
+        data = http.get(url, want="bytes")
+        p.write_bytes(data)
+        rows.append({"n": n, "path": str(p), "bytes": len(data), "url": url, "skipped": False})
+    return rows
+
+
 def sheet(o, rows, out_dir):
     """Photos already downloaded -> one grid JPEG <dir>/<id>-sheet.jpg; needs ffmpeg."""
     ff = shutil.which("ffmpeg")
