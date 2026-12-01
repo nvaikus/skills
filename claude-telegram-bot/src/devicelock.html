@@ -1,0 +1,104 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>claude-tg lock</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+body{font:17px -apple-system,system-ui,sans-serif;margin:0;padding:24px;background:var(--tg-theme-bg-color,#fff);color:var(--tg-theme-text-color,#111)}
+h1{font-size:22px;margin:0 0 12px}p{margin:8px 0;line-height:1.4}.m{opacity:.7;font-size:14px}
+button{width:100%;padding:16px;margin:10px 0;font-size:18px;border:0;border-radius:12px;background:var(--tg-theme-button-color,#2481cc);color:var(--tg-theme-button-text-color,#fff)}
+button.red{background:#d33}input{width:100%;box-sizing:border-box;padding:14px;font-size:20px;letter-spacing:3px;text-transform:uppercase;border-radius:10px;border:1px solid #888}
+.hide{display:none}#err{color:#d33}li{margin:4px 0;font-size:14px}
+</style></head><body>
+<h1 id="title">🔐 claude-tg</h1>
+<p id="state" class="m"></p>
+<div id="tg" class="hide">
+  <button id="unlock">Face ID → unlock</button>
+  <div id="trustbox" class="hide"><p><b>New Telegram sessions seen:</b></p><ul id="unknown"></ul>
+    <p class="m">Trust them only if they are yours. Otherwise: Telegram → Settings → Devices → terminate.</p>
+    <button id="trust" class="red">They are mine: trust + unlock</button></div>
+  <button id="add" class="hide">➕ Add device (Face ID → code for a new phone)</button>
+  <div id="codebox" class="hide"><p>On the new phone: /unlock to the bot → 🔓 → type this code (one use, 10 min):</p>
+    <p><b id="codeout" style="font-size:30px;letter-spacing:4px"></b></p></div>
+  <div id="enrollbox" class="hide"><p id="enrollhint">This device is not enrolled. Type the enrollment code:</p>
+    <input id="code" placeholder="XXXX-XXXX" autocomplete="off"><button id="enroll">Enroll with Face ID</button></div>
+</div>
+<div id="web" class="hide"><button id="lock" class="red">🔒 Lock the bot now</button></div>
+<p id="err"></p><p id="ok"></p>
+<script>
+const W = window.Telegram && Telegram.WebApp, B = W && W.BiometricManager;
+const q = new URLSearchParams(location.search), req = q.get('req') || '';
+const $ = id => document.getElementById(id), show = (id, on = true) => $(id).classList.toggle('hide', !on);
+const err = t => { $('err').textContent = t || ''; }, ok = t => { $('ok').textContent = t || ''; };
+async function api(path, body) {
+  const r = await fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
+  return [r.status, await r.json().catch(() => ({}))];
+}
+let S = {};
+function paint(s) {
+  S = s;
+  const until = s.until ? new Date(s.until * 1000).toLocaleString() : '';
+  $('state').textContent = s.pending ? (s.hold ? '🔒 Held (' + s.hold + '): lift it on the host terminal' :
+    '⚪ Not protected yet: no device enrolled') :
+    s.locked ? '🔒 Locked' + (s.reason ? ' (' + s.reason + ')' : '') : '🔓 Unlocked until ' + until;
+  $('enrollhint').textContent = s.pending ? 'This device is not enrolled. Type the code the bot sent you (or from `claude-tg lock enroll` on the host):' :
+    'This device is not enrolled. Type a code from an enrolled phone (🔓 → ➕ Add device) or from `claude-tg lock enroll` on the host:';
+  show('add', !s.pending && !!(B && B.isBiometricTokenSaved) && !req);
+  if (s.unknown && s.unknown.length) { $('unknown').innerHTML = ''; s.unknown.forEach(u => { const li = document.createElement('li'); li.textContent = u; $('unknown').appendChild(li); }); }
+}
+async function state() { try { paint(await (await fetch('/api/state')).json()); } catch (e) { err('server unreachable: is Tailscale on?'); } }
+function hex(n) { const a = new Uint8Array(n); crypto.getRandomValues(a); return Array.from(a, b => b.toString(16).padStart(2, '0')).join(''); }
+function access() {
+  return new Promise(res => B.isAccessGranted ? res(true) : B.requestAccess({reason: 'Unlock claude-tg'}, res));
+}
+async function auth(trust) {
+  err(''); ok('');
+  if (!B.isBiometricTokenSaved) { show('enrollbox'); return; }
+  if (!await access()) return err('Biometric access denied: allow it in the bot settings (⋯ → Biometry).');
+  B.authenticate({reason: req ? 'Approve the action' : 'Unlock claude-tg'}, async (good, token) => {
+    if (!good || !token) return err('Face ID failed or cancelled.');
+    const [code, r] = await api('/api/auth', {initData: W.initData, token, trust: !!trust, req});
+    if (code === 409) { paint(r); show('trustbox'); return err(r.error); }
+    if (code !== 200) { if (/enroll/.test(r.error || '')) show('enrollbox'); return err(r.error || 'error ' + code); }
+    paint(r); show('trustbox', false); ok(req ? '✅ Approved' : '✅ Unlocked'); setTimeout(() => W.close(), 1200);
+  });
+}
+async function addDevice() {
+  err(''); ok(''); show('codebox', false);
+  if (!await access()) return err('Biometric access denied: allow it in the bot settings (⋯ → Biometry).');
+  B.authenticate({reason: 'Add a device to claude-tg'}, async (good, token) => {
+    if (!good || !token) return err('Face ID failed or cancelled.');
+    const [c, r] = await api('/api/addcode', {initData: W.initData, token});
+    if (c !== 200) { if (r.unknown) paint(r); return err(r.error || 'error ' + c); }
+    paint(r); $('codeout').textContent = r.code; show('codebox');
+  });
+}
+async function enroll() {
+  err('');
+  const code = $('code').value.trim();
+  if (!code) return err('Type the enrollment code.');
+  if (!await access()) return err('Biometric access denied: allow it in the bot settings (⋯ → Biometry).');
+  const token = hex(32);
+  B.updateBiometricToken(token, async saved => {
+    if (!saved) return err('Could not save the token behind Face ID.');
+    const [c, r] = await api('/api/enroll', {initData: W.initData, code, token, device: B.deviceId || navigator.userAgent.slice(0, 60)});
+    if (c === 409) { paint(r); show('trustbox'); return err(r.error); }
+    if (c !== 200) { B.updateBiometricToken('', () => {}); return err(r.error || 'error ' + c); }
+    paint(r); show('enrollbox', false); ok('✅ Enrolled and unlocked');
+  });
+}
+$('lock').onclick = async () => { const [c, r] = await api('/api/lock'); c === 200 ? (paint(r), ok('🔒 Locked')) : err('error ' + c); };
+$('unlock').onclick = () => auth(false);
+$('trust').onclick = () => auth(true);
+$('enroll').onclick = enroll;
+$('add').onclick = addDevice;
+if (W && W.initData && location.pathname !== '/lock') {
+  W.ready(); W.expand(); show('tg');
+  if (req) { $('title').textContent = '🔐 Approve a step-up action'; $('unlock').textContent = 'Face ID → approve'; }
+  B.init(() => {
+    if (!B.isBiometricAvailable) return err('Face ID / biometrics are not available in this Telegram app.');
+    if (!B.isBiometricTokenSaved) show('enrollbox');
+    if (S.pending !== undefined) paint(S);
+  });
+} else { show('web'); }
+state();
+</script></body></html>

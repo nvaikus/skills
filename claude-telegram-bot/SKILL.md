@@ -28,6 +28,7 @@ claude-tg title [TEXT]   # short topic name (<= 24 chars, emoji + 1-3 words) via
 claude-tg group list | add NAME [ID] [--no-restart] | remove NAME   # owner groups; add w/o ID = newest group the owner added the bot to
 claude-tg bots list | add BOT | remove BOT [--no-restart]   # peer bots heard in groups (allowed_bots); BOT = id or @name from the logs
 claude-tg profile [--name T] [--description T] [--short T] [--photo FILE|--photo-remove] [--lang CODE]   # bot's own name / empty-chat text / about / avatar; no flags = show
+claude-tg lock [status|enroll|unlock [--hours N]|trust|devices [--reset]]   # device lock: no action = kill switch (lock now, stop runs); enroll/unlock/trust: owner's terminal only
 claude-tg local-api install|status|uninstall   # optional local Bot API server: attachments up to 2 GB (setup.md)
 ```
 
@@ -38,6 +39,7 @@ claude-tg local-api install|status|uninstall   # optional local Bot API server: 
 - The bot runs `claude --dangerously-skip-permissions` as the installing user (config `permission_mode`, default `bypass`; `auto` = classifier-gated): whoever owns the bot has a shell on the box.
 - Owner = the first user who writes to the bot in private, persisted in `~/.local/share/claude-tg/state.json`; everyone else is ignored silently. Pin it in advance with `owner_id` in config.
 - Optional leak filter (`protected_paths`, `references/setup.md`): outbound text quoting protected files verbatim is replaced by a notice. A backstop, not a sandbox: paraphrase passes, and claude can read the token file in user mode.
+- Optional device lock (`device_lock`, `references/devicelock.md`): Telegram input runs claude only after a Face ID unlock in a tailnet-only Mini App; dangerous tool calls need a fresh Face ID; a new Telegram login locks at once. Recommend it for any bot on a box that matters.
 - The token never reaches claude's env (`LoadCredential` → `$CREDENTIALS_DIRECTORY`, scrubbed from children).
 - System mode: root-only copy `/etc/claude-tg/token`; the user's own token file may be deleted after `install`.
 - User mode (no sudo): the credential is read from the user's token file at every start - it must stay, and claude (same user) can read it. Owner of the bot = shell as that user anyway, so the token adds little; still never print it.
@@ -71,6 +73,7 @@ claude-tg local-api install|status|uninstall   # optional local Bot API server: 
 - `claude-tg restart` only: from a run it returns at once and a detached waiter restarts after your answer + idle, then posts "♻️ restarted: <commit>" or "💔 not running" into the topic. Tell the owner that; don't verify in the same run.
 - Never `--now`, raw `systemctl`, `kill`: cuts your own run → it re-runs with partial work done.
 - Background teammates keep your run alive: they must not restart either - restart once, from the main run, after their reports.
+- Step-up deny ("claude-tg device lock: needs a fresh Face ID") → stop, tell the owner in one line what you want to run; never work around it. `claude-tg lock enroll|unlock|trust` refuse inside a run (exit 3): the owner types them.
 - Owner asks to change the bot's name / about / description / avatar → `claude-tg profile ...` (no restart). A photo they sent is a file path in your prompt → `--photo <path>`.
 - Code edits: `src/CLAUDE.md` + green tests before the restart; a bot that fails to start is unreachable from Telegram (SSH only).
 
@@ -79,6 +82,7 @@ claude-tg local-api install|status|uninstall   # optional local Bot API server: 
 | first setup, BotFather, config keys, group mode setup, voice setup, changing the token, files over 20 MB / local Bot API server | `references/setup.md` |
 | group mode rules, owner groups, peer bots, why a group message did / didn't run claude | `references/groups.md` |
 | what the owner sees: reactions, status line / `status_style`, `/quiet`, flood waits, in-topic commands, files and voice, restarts, slow replies | `references/behavior.md` |
+| device lock: setup, enroll, unlock, kill switch / iPhone Shortcut, step-up denials ("needs a fresh Face ID"), new-login alert, `claude-tg lock` | `references/devicelock.md` |
 | sending from scripts or jobs: which of `notify` / auto-triage / `spawn` / `send` / `alive` (flags and behavior: `claude-tg <cmd> -h`) | `references/notify.md` |
 
 ## Memory

@@ -45,6 +45,7 @@ DEFAULTS = {
     "general_context": 20,       # General ignored: a bot mention there opens a topic with the last N General messages
     "allowed_bots": [],          # groups: peer bot ids heard when they address this bot (reply / @mention / /cmd@us)
     "bot_turns_max": 6,          # bot messages answered in a row per topic with no human message between; 0 = no cap
+    "device_lock": {},           # opt-in Face ID lock of Telegram input (devicelock.py); {"enabled": true, "url": ...}
     "people_aliases": {},        # user id -> extra names people call them by ("Sasha"): the addressing rule + header rewrite
 }
 

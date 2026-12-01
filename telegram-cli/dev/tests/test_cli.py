@@ -146,6 +146,14 @@ FILTERS = [SimpleNamespace(),  # DialogFilterDefault: no title
 MUTE_DEFAULTS = {"users": NOW.replace(year=1970), "chats": NOW.replace(year=2038), "broadcasts": None}
 
 
+AUTHS = [SimpleNamespace(hash=0, current=True, device_model="tg-cli", platform="", system_version="Linux",
+                         app_name="tg-cli", app_version="1.0", official_app=False, ip="1.2.3.4", country="Portugal",
+                         region="Lisbon", date_created=NOW, date_active=NOW, unconfirmed=False),
+         SimpleNamespace(hash=-77, current=False, device_model="iPhone", platform="iOS", system_version="18",
+                         app_name="Telegram iOS", app_version="11.0", official_app=True, ip="5.6.7.8",
+                         country="Spain", region="", date_created=NOW, date_active=None, unconfirmed=True)]
+
+
 def cli(*argv, client=None, stdin=None):
     client = client or FakeClient()
     out, err = io.StringIO(), io.StringIO()
@@ -159,6 +167,7 @@ def cli(*argv, client=None, stdin=None):
             mock.patch.object(tg, "media_filter", lambda k: f"F:{k}"), \
             mock.patch.object(tg, "dialog_filters", lambda c: FILTERS), \
             mock.patch.object(tg, "notify_defaults", lambda c: MUTE_DEFAULTS), \
+            mock.patch.object(tg, "authorizations", lambda c: AUTHS), \
             mock.patch.object(tg, "delete_scheduled", lambda c, chat, ids: c.unscheduled.append((chat, list(ids)))), \
             mock.patch("sys.stdin", io.StringIO(stdin or "")), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -250,6 +259,13 @@ class Keys(unittest.TestCase):
 
 
 class Commands(unittest.TestCase):
+    def test_sessions_rows(self):
+        code, out, _, _ = cli("sessions", "-j")
+        rows = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertEqual([(r["hash"], r["current"], r["unconfirmed"]) for r in rows], [("0", "yes", "no"), ("-77", "no", "yes")])
+        self.assertEqual(rows[1]["app"], "Telegram iOS 11.0")
+
     def test_whoami_receipt_has_no_header(self):
         code, out, _, _ = cli("whoami", "--fields", "username")
         self.assertEqual((code, out), (0, "nik\n"))

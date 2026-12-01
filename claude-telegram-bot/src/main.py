@@ -31,6 +31,7 @@ examples:
   claude-tg triage on --cwd ~ --exclude mail   # notify --topic events open a "🔎" investigation topic
   claude-tg bots add 123456789              # let that bot talk to this one in groups (replies / @mentions only)
   claude-tg profile --name "Helper" --photo me.png   # bot's own name / about / avatar (no args: show)
+  claude-tg lock             # device lock (opt-in): lock now; status | enroll | unlock | trust | devices
   claude-tg local-api status # local Bot API server for attachments > 20 MB (optional)
   claude-tg chats            # group setup: group ids + sender ids from pending updates (service stopped)
 
@@ -329,6 +330,18 @@ def main(argv=None):
     s.add_argument("--photo", metavar="FILE", help="profile photo; jpg, other images converted via ffmpeg")
     s.add_argument("--photo-remove", action="store_true", help="remove the bot's profile photo")
     s.add_argument("--lang", metavar="CODE", help="two-letter language code for name / descriptions (default: all)")
+    s = sub.add_parser("lock", help="device lock (config device_lock): lock now | status | enroll | unlock | trust | devices",
+                       description="Kill switch + admin of the opt-in device lock (references/devicelock.md). No action "
+                                   "= lock now: Telegram input is refused, runs in flight are stopped. enroll = one-time "
+                                   "code (10 min) for enrolling a phone's Face ID in the Mini App; unlock = unlock "
+                                   "without Face ID (--hours); trust = accept the Telegram sessions the watcher flagged; "
+                                   "devices [--reset] = enrolled devices (reset = back to pending: no protection, the bot "
+                                   "sends a code to the owner chat). Pending (0 devices): input is not blocked, codes go "
+                                   "to Telegram; unlock / trust also lift a new-login hold. enroll / unlock / trust refuse inside a Claude "
+                                   "session (exit 3): type them yourself. hook = the step-up PreToolUse hook (internal).")
+    s.add_argument("action", nargs="?", choices=["now", "status", "enroll", "unlock", "trust", "devices", "hook"])
+    s.add_argument("--hours", type=float, help="unlock: hours (default config unlock_hours)")
+    s.add_argument("--reset", action="store_true", help="devices: forget every enrolled device")
     s = sub.add_parser("local-api", help="local Bot API server for attachments > 20 MB (install | serve | status)",
                        description="Downloads only: polling and sending stay on api.telegram.org. Config: "
                                    "local_api_url (http://127.0.0.1:PORT), local_api_id / local_api_hash = secret "
@@ -364,6 +377,9 @@ def main(argv=None):
         if a.cmd == "triage":
             from . import triage
             return triage.main(cfg, a)
+        if a.cmd == "lock":
+            from . import devicelock
+            return devicelock.main(cfg, a)
         if a.cmd == "profile":
             from . import botprofile
             return botprofile.main(cfg, a)

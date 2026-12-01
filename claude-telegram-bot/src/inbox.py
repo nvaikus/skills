@@ -442,6 +442,10 @@ def apply(bridge, item: dict):
                 bridge.store.unset(k, "settings")
         log.info("inbox: settings %s on topic(s) %s", item.get("settings") or "cleared", ",".join(keys) or "none")
         return None
+    if item.get("op") == "stepup":
+        if bridge.dls:
+            bridge.stepup_request(int(item["chat"]), int(item["thread"]), str(item.get("what") or ""))
+        return None
     if item.get("op") != "prompt":
         raise ValueError(f"unknown op {item.get('op')!r}")
     thread, chat, msg = int(item["thread"]), int(item["chat"]), item["msg"]

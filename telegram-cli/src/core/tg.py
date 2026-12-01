@@ -211,6 +211,12 @@ def search_posts(client, query, hashtag, limit):
                                      hashtag=hashtag, query=query))
 
 
+def authorizations(client):
+    """account.getAuthorizations -> list of Authorization (every logged-in session of the account)."""
+    from telethon.tl.functions.account import GetAuthorizationsRequest
+    return client(GetAuthorizationsRequest()).authorizations
+
+
 def delete_scheduled(client, chat, ids):
     """messages.deleteScheduledMessages: cancel scheduled (not yet delivered) messages of one chat."""
     from telethon.tl.functions.messages import DeleteScheduledMessagesRequest

@@ -20,6 +20,7 @@ Keep this file one screen. Entry `claude-tg.py` → `src/main.py:main`.
 | `botapi.py` (`Flood`, `fast_connect`), big files / `localapi.py`, 429s, silences, 409 | `docs/transport.md` |
 | `state.json` / pending / `restore()`, `restart` / `install`, `inbox.py` (`spawn` / `send`) | `docs/state.md` |
 | owner groups, peer bots, group mode / General, addressing people in answers | `docs/groups.md` |
+| `devicelock.py` / `devicelock.html`, lock gate, step-up hook, session watcher | `docs/devicelock.md` |
 | `notify.py` (`--replace`, `--keep`, topic registry, caches) | `docs/notify.md` |
 
 ## Layers
@@ -43,6 +44,7 @@ Keep this file one screen. Entry `claude-tg.py` → `src/main.py:main`.
 | `inbox.py` | `spawn` / `send` / `alive` / `topic-icon` / `topic-rename`: inbox files (CLI side) + `apply` (bot side), liveness from `/proc` env + pending + inbox |
 | `groups.py` | `claude-tg group list/add/remove`: rewrites only config `owner_groups` (atomic, mode kept; tenants can't touch the config path), chat id from the bot's journal (`service.journal`), getChat/getChatMember checks, `service.restart` |
 | `peerbots.py` | `claude-tg bots list/add/remove`: rewrites only config `allowed_bots` (`groups.write_key`); `@name` → id from `ignored: bot ID (@name)` journal lines |
+| `devicelock.py` | opt-in device lock: `State` (`devicelock.json`, flock), initData check, enroll, step-up patterns + `lock hook`, `tg-cli sessions` diff, `Web` (Mini App + kill switch, 127.0.0.1); `claude-tg lock`. Bridge side: `locked_out`, `lock_prompt`, `stepup_request`, `on_auth`, `check_kill`, `watch_once` |
 | `botprofile.py` | `claude-tg profile`: getMy*/setMy* name, descriptions, profile photo |
 | `service.py` | systemd unit (system / user mode: user unit file present → user), doctor, setup |
 

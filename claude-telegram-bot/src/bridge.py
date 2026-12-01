@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import config, fmt, general, guard, inbox, media, notify, runner, titles, ui
+from . import config, devicelock, fmt, general, guard, inbox, media, notify, runner, titles, ui
 from .botapi import Bot, Skipped, TgError
 from .store import GENERAL, Store
 
@@ -21,6 +21,10 @@ log = logging.getLogger("claude-tg")
 TALK_KEEP = 20  # speakers remembered per group topic
 
 COMMANDS = ["new", "stop", "status", "cd", "verbose", "quiet", "rename", "icon", "delete", "help"]
+LOCK_FREE = ("lock", "unlock", "enroll", "start", "stop")  # commands that work while the device lock is locked
+LOCK_PROMPT_EVERY = 20  # s: one unlock button per topic while locked, not one per message
+STEPUP_RETRY = ("[claude-tg: the user approved the step-up action with Face ID (valid a few minutes). Retry the "
+                "blocked action now.]")
 RESTARTED = ("[The bridge restarted while you were answering this message. Your partial work may already be in "
              "this session: check before repeating side effects.]\n\n")
 RERUN_MAX_AGE = 3600  # older unfinished requests are not re-run after a restart: the user is told to resend
@@ -79,6 +83,14 @@ class Bridge:
         # General ignored (group_general false): last N General messages per chat, context for a mention's topic
         self.general = general.Buffer(config.STATE_DIR / "general.json", cfg.get("general_context", 20))
         self.mention_albums = []  # media_group_ids of mention messages: the rest of the album follows the mention
+        self.dl = devicelock.settings(cfg)  # device lock (opt-in): None = off
+        self.dls = devicelock.State() if self.dl else None
+        self.dl_secret = devicelock.webapp_secret(token) if self.dl else None
+        self.lock_msgs = []  # (chat, message_id) of posted unlock buttons: edited once unlocked
+        self.lock_said = {}  # topic key -> last unlock button time
+        self.stepups = {}  # request id -> {chat, thread, mid, at}
+        self.kill_seen = None  # devicelock kill_seq last acted on (hard lock -> stop every run)
+        self.was_pending = None  # devicelock pending (0 devices) at the last look: a reset -> offer a code again
 
     def key(self, chat, thread) -> str:
         """Topic key: thread id in the home chat, `<chat>:<thread>` in an owner group (thread ids collide)."""
@@ -340,6 +352,8 @@ class Bridge:
         if chat < 0 and any(k in msg for k in GROUP_SERVICE):
             return  # joins, pins, title changes...: no prompt, and in General they would open a topic
         text = msg.get("text") or ""
+        if self.dls and self.locked_out(chat, thread, msg, text):
+            return
         if text.startswith("/") and not is_bot(msg):  # a peer bot's /cmd@us is a prompt, never a bridge command
             rt = msg.get("reply_to_message") or {}
             if (thread != GENERAL and rt.get("message_id") == thread
@@ -549,6 +563,8 @@ class Bridge:
         else:
             ok = cq["from"]["id"] == self.owner
         data = cq.get("data") or ""
+        if ok and data != "stop" and self.dls and self.dls.gated():
+            return self.quiet("answerCallbackQuery", callback_query_id=cq["id"], text=self.s("lock.toast"))
         if ok and data != "stop" and mid and self.callback_cmd(data):
             threading.Thread(target=self.callback, args=(cq,), daemon=True, name="callback").start()
             return
@@ -670,6 +686,12 @@ class Bridge:
             return  # /cmd@other_bot in a group: not for us
         cmd = cmd.lower()
         arg = arg.strip()
+        if self.dls and cmd == "lock":
+            self.dls.lock("/lock from Telegram")
+            return self.check_kill()
+        if self.dls and (cmd in ("unlock", "enroll") or (cmd == "start" and arg)):
+            req = arg[1:] if cmd == "start" and arg.startswith("s") else None
+            return self.lock_prompt(chat, thread, req=req if req in self.stepups else None, enroll=cmd == "enroll")
         if cmd in ("start", "help"):
             return self.say(chat, thread, self.s("help"))
         if thread == GENERAL:
@@ -748,6 +770,219 @@ class Bridge:
         self.store.update(self.key(chat, thread), icon=cid or None)  # base icon: `claude-tg topic-icon base` restores it
         self.react(chat, mid, "👌")
 
+    # ---------- device lock (devicelock.py; docs/devicelock.md) ----------
+    def locked_out(self, chat, thread, msg, text) -> bool:
+        """Locked: Telegram input never reaches claude. Dropped, not held: a message an attacker sent while locked
+        must not run once the owner unlocks. Lock commands pass; anything else gets the unlock button. Pending (no
+        device enrolled) = open, unless held by a new login (State.gated)."""
+        if not self.dls.gated():
+            return False
+        cmd = text[1:].partition(" ")[0].partition("@")[0].lower() if text.startswith("/") else None
+        if cmd in LOCK_FREE and not is_bot(msg):
+            return False
+        log.info("device lock: locked, dropped message %s in topic %s", msg.get("message_id"), self.key(chat, thread))
+        if is_bot(msg):
+            return True
+        k = self.key(chat, thread)
+        if time.monotonic() - self.lock_said.get(k, -LOCK_PROMPT_EVERY) >= LOCK_PROMPT_EVERY:
+            self.lock_said[k] = time.monotonic()
+            self.lock_prompt(chat, thread)
+        return True
+
+    def lock_url(self, chat, req=None):
+        """Button for the Face ID Mini App: web_app in the private chat; groups can't open web_app buttons, so a deep
+        link into the private chat (/start unlock | s<req>) that answers with the web_app button."""
+        if chat > 0:
+            url = (self.dl.get("url") or "").rstrip("/") + "/" + (f"?req={req}" if req else "")
+            return {"text": self.s("lock.btn"), "web_app": {"url": url}}
+        return {"text": self.s("lock.btn_dm"), "url": f"https://t.me/{self.username}?start={'s' + req if req else 'unlock'}"}
+
+    def lock_prompt(self, chat, thread, req=None, what=None, enroll=False):
+        st = self.dls.read()
+        pending = devicelock.State.pending(st)
+        if not req and pending and not st.get("hold"):
+            return self.offer_enroll(chat, thread)
+        if not req and pending:
+            return self.say_lock(chat, thread, self.s("lock.held", why=html.escape(st.get("hold") or "?")))
+        if enroll:
+            return self.say_lock(chat, thread, self.s("lock.added"))
+        if req:
+            text = self.s("lock.stepup", what=what or self.stepups[req].get("what") or "?")
+        elif st.get("unlocked_until", 0) > time.time():
+            text = self.s("lock.open", until=time.strftime("%H:%M", time.localtime(st["unlocked_until"])))
+        else:
+            text = self.s("lock.locked", why=st.get("reason") or self.s("lock.why_default"))
+        if not self.dl.get("url"):
+            text += "\n\n⚠️ config device_lock.url is not set"
+        try:
+            sent = self.bot.call("sendMessage", chat_id=chat, message_thread_id=thread or None, text=text,
+                                 reply_markup={"inline_keyboard": [[self.lock_url(chat, req)]]})
+        except TgError as e:
+            return log.warning("device lock: button not sent: %s", e)
+        if req and chat > 0:
+            self.stepups[req]["mids"].append((chat, sent.get("message_id")))
+        elif not req:
+            self.lock_msgs = (self.lock_msgs + [(chat, sent.get("message_id"))])[-20:]
+
+    def say_lock(self, chat, thread, text):
+        try:
+            self.bot.call("sendMessage", chat_id=chat, message_thread_id=thread or None, text=text, parse_mode="HTML")
+        except TgError as e:
+            log.warning("device lock: message not sent: %s", e)
+
+    def offer_enroll(self, chat=None, thread=None, auto=False):
+        """Pending (no device enrolled, not held): a fresh one-time code + the Mini App button, to the owner's private
+        chat only. auto (start, reset): skipped while a code is still open. State.new_code(telegram=True) refuses once
+        a device is enrolled or while held, so a code never reaches Telegram then."""
+        if not self.owner:
+            return log.info("device lock: pending, owner unknown yet: enrollment code on /unlock")
+        owner = int(self.owner)
+        if auto and self.dls.code_open():
+            return
+        try:
+            code = self.dls.new_code(telegram=True)
+        except devicelock.Denied as e:
+            return log.info("device lock: no Telegram code: %s", e)
+        try:
+            sent = self.bot.call("sendMessage", chat_id=owner, parse_mode="HTML",
+                                 text=self.s("lock.enroll", code=f"{code[:4]}-{code[4:]}"),
+                                 reply_markup={"inline_keyboard": [[self.lock_url(owner)]]})
+        except TgError as e:
+            return log.warning("device lock: enrollment code not sent: %s", e)
+        self.lock_msgs = (self.lock_msgs + [(owner, sent.get("message_id"))])[-20:]  # code edited away on enroll
+        log.warning("device lock: pending (no device enrolled): enrollment code sent to the owner chat (%s)",
+                    "auto" if auto else "on request")
+        if chat is not None and chat != owner:
+            self.say_lock(chat, thread, self.s("lock.enroll_dm"))
+
+    def stepup_request(self, chat, thread, what):
+        """Inbox op `stepup` (the PreToolUse hook denied a call): post the Face ID button in that topic, one per topic
+        per minute; approval sends the topic a hidden retry prompt (on_auth)."""
+        now = time.time()
+        self.stepups = {r: x for r, x in self.stepups.items() if now - x["at"] < 900}
+        if any(x["chat"] == chat and x["thread"] == thread and now - x["at"] < 60 for x in self.stepups.values()):
+            return
+        req = os.urandom(4).hex()
+        self.stepups[req] = {"chat": chat, "thread": thread, "what": what, "at": now, "mids": []}
+        log.info("device lock: step-up requested in topic %s: %s", self.key(chat, thread), what[:120])
+        self.lock_prompt(chat, thread, req=req, what=what)
+
+    def on_auth(self, req):
+        """Face ID accepted (Web thread): retire the unlock buttons; a step-up request gets its retry prompt."""
+        until = time.strftime("%H:%M", time.localtime(self.dls.read().get("unlocked_until", 0)))
+        msgs, self.lock_msgs = self.lock_msgs, []
+        for chat, mid in msgs:
+            self.quiet("editMessageText", chat_id=chat, message_id=mid, text=self.s("lock.unlocked", until=until))
+        x = self.stepups.pop(req, None) if req else None
+        if x:
+            for chat, mid in x["mids"]:
+                self.quiet("editMessageText", chat_id=chat, message_id=mid, text=self.s("lock.approved"))
+            self.worker(x["chat"], x["thread"]).put([inbox.hidden_msg(x["chat"], x["thread"], STEPUP_RETRY)])
+
+    def check_kill(self):
+        """A hard lock (CLI, kill switch page, /lock, new Telegram login) bumps kill_seq: stop every run, drop queues,
+        tell the owner. A lock that just expired stops nothing."""
+        st = self.dls.read()
+        seq = st.get("kill_seq", 0)
+        if self.kill_seen is None or seq <= self.kill_seen:
+            self.kill_seen = seq if self.kill_seen is None else self.kill_seen
+            return
+        self.kill_seen = seq
+        busy = [w for w in list(self.workers.values()) if w.run or w.q.qsize()]
+        for w in busy:
+            w.stop(drop_queue=True)
+        log.warning("device lock: hard lock (%s), %d topic(s) stopped", st.get("reason"), len(busy))
+        if self.owner and devicelock.State.pending(st):  # nothing to unlock with: say what holds, if anything
+            text = (self.s("lock.held", why=html.escape(st["hold"])) if st.get("hold") else
+                    self.s("lock.killed_pending", why=html.escape(st.get("reason") or "?"), n=len(busy)))
+            self.quiet("sendMessage", chat_id=self.owner, text=text, parse_mode="HTML")
+        elif self.owner:
+            self.quiet("sendMessage", chat_id=self.owner, text=self.s("lock.killed", why=st.get("reason") or "?",
+                                                                       n=len(busy)),
+                       reply_markup={"inline_keyboard": [[self.lock_url(int(self.owner))]]})
+
+    def check_pending(self):
+        """Became pending (start, `lock devices --reset`): offer a Telegram enrollment code once."""
+        pending = devicelock.State.pending(self.dls.read())
+        if pending and not self.was_pending:
+            self.offer_enroll(auto=True)
+        self.was_pending = pending
+
+    def _lock_loop(self, every=2.0):
+        while not self.stopping:
+            try:
+                self.check_kill()
+                self.check_pending()
+            except Exception:
+                log.exception("device lock loop")
+            time.sleep(every)
+
+    def alert(self, subject, body):
+        """New login / watcher trouble: Telegram (notify topic `security`) AND mail (an attacker can delete chats)."""
+        try:
+            notify.send(self.bot, self.cfg, f"🚨 {subject}\n\n{body}", topic="security")
+        except Exception as e:  # noqa: BLE001 - the mail still goes
+            log.warning("device lock: alert notify failed: %s", e)
+        devicelock.email(self.dl.get("alert_email"), f"claude-tg: {subject}", body)
+
+    def watch_once(self):
+        """One look at the account's Telegram sessions: a new one locks + alerts; lost auth locks + alerts once;
+        other failures alert once after 10 min."""
+        now = time.time()
+        try:
+            rows = devicelock.tg_sessions(self.dl.get("watch_account") or "")
+        except (RuntimeError, OSError, subprocess.TimeoutExpired, ValueError) as e:
+            code = e.args[0] if isinstance(e, RuntimeError) else 1
+            why = (e.args[1] if isinstance(e, RuntimeError) else f"{type(e).__name__}: {e}")[:300]
+
+            def f(st):
+                s = st.setdefault("sessions", {})
+                first = not s.get("fail_since")
+                s.update(error=why, fail_since=s.get("fail_since") or now)
+                alerted, s["alerted"] = s.get("alerted"), s.get("alerted") or (code == 2 or now - s["fail_since"] > 600)
+                return first, not alerted and s["alerted"]
+            first, fire = self.dls.update(f)
+            if first:
+                log.warning("device lock: session watcher failed (exit %s): %s", code, why)
+            if fire:
+                if code == 2:
+                    self.dls.lock("Telegram session watcher lost its login (session revoked?)", evidence=True)
+                self.alert("session watcher " + ("lost its Telegram login - bot locked" if code == 2 else "failing"),
+                           f"tg-cli sessions: {why}\nIf you did not log tg-cli out: someone may have terminated "
+                           f"other sessions. Check Telegram -> Settings -> Devices.")
+            return
+        self.dls.update(lambda st: (st.get("sessions") or {}).pop("alerted", None))
+        new = self.dls.observe(rows, now)
+        if new:
+            lines = "\n".join("• " + devicelock.describe(r) for r in new)
+            self.dls.lock("new Telegram login", evidence=True)
+            log.warning("device lock: new Telegram session(s), locked: %s", lines)
+            self.alert("new Telegram login - bot locked", f"{lines}\n\nNot you: Telegram -> Settings -> Devices -> "
+                       f"terminate it. Yours: unlock with Face ID and tap \"trust\" (or `claude-tg lock trust`).")
+
+    def _watch_loop(self):
+        every = max(10, int(self.dl.get("watch_interval") or 30))
+        while not self.stopping:
+            try:
+                self.watch_once()
+            except Exception:
+                log.exception("device lock watcher")
+            time.sleep(every)
+
+    def start_lock(self):
+        try:
+            devicelock.Web(self.dl, self.dl_secret, lambda: self.owner, self.on_auth, self.check_kill).start()
+        except OSError as e:  # the bot stays locked; `claude-tg lock unlock` on the host still works
+            log.error("device lock: Mini App server not started on port %s: %s", self.dl.get("port"), e)
+        self.check_kill()
+        threading.Thread(target=self._lock_loop, daemon=True, name="devicelock").start()
+        if self.dl.get("watch_account") is not None and self.dl.get("watch_account") != "":
+            threading.Thread(target=self._watch_loop, daemon=True, name="session-watch").start()
+        st = self.dls.read()
+        log.info("device lock: on (%s)", ("pending, held: " + st["hold"] if st.get("hold") else "pending: no device "
+                 "enrolled, not blocking") if devicelock.State.pending(st) else
+                 "locked" if self.dls.locked() else "unlocked")
+
     # ---------- restart safety ----------
     def restore(self):
         """Re-run requests a previous process accepted but did not finish (restart, crash)."""
@@ -822,6 +1057,8 @@ class Bridge:
             if not me.get("has_topics_enabled"):
                 log.warning("Threaded Mode is off: enable it in @BotFather (Bot Settings -> Threads)")
         self.quiet("setMyCommands", commands=[{"command": c, "description": self.s("cmd." + c)} for c in COMMANDS])
+        if self.dl:
+            self.start_lock()
         self.restore()
         threading.Thread(target=self._inbox_loop, daemon=True, name="inbox").start()
         offset = None
@@ -1175,6 +1412,8 @@ class Worker:
             role = notify.board_prompt(b.chat_name(chat), b.topic_url(chat, thread))
         system = "\n\n".join(x for x in (t.get("system"), notify.people_prompt(b.people(), b.group is not None),
                                          role) if x)
+        if b.dl:  # step-up PreToolUse hook, merged with the topic's own settings
+            settings = devicelock.hook_settings(settings)
         argv = runner.build_argv(b.claude, t["session_id"], b.cfg["claude_args"], b.cfg.get("permission_mode"),
                                  system or None, settings)
         run = runner.Run(argv, cwd, dict(b.env, **{config.RUN_TOPIC_ENV: str(thread), config.RUN_CHAT_ENV: str(chat)}))

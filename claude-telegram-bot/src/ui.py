@@ -30,6 +30,27 @@ S = {
         "cmd.verbose": "Detailed progress on/off", "cmd.quiet": "Quiet topic: only the final answer stays",
         "cmd.rename": "Rename this topic: /rename <title>",
         "cmd.delete": "Delete this topic and forget its session", "cmd.help": "How this bot works",
+        "lock.toast": "🔒 Locked: unlock with Face ID first",
+        "lock.btn": "🔓 Unlock (Face ID)", "lock.btn_dm": "🔓 Unlock in the private chat",
+        "lock.locked": "🔒 The bot is locked ({why}). Messages sent while locked are dropped: unlock, then send again.",
+        "lock.why_default": "unlock expired",
+        "lock.open": "🔓 Unlocked until {until}. Tap to extend.",
+        "lock.unlocked": "🔓 Unlocked until {until}.",
+        "lock.stepup": "🔐 Needs a fresh Face ID:\n{what}\n\nApprove and Claude retries it.",
+        "lock.approved": "✅ Approved - Claude retries.",
+        "lock.killed": "🔒 Bot locked: {why}. Stopped running tasks: {n}.",
+        "lock.killed_pending": "⏹ {why}: stopped running tasks: {n}. The bot is not protected yet (no Face ID "
+                               "device enrolled), so it keeps working: /unlock to enroll this phone.",
+        "lock.enroll": "🔑 Device lock: not protected yet - no Face ID device enrolled, the bot works as usual.\n\n"
+                       "Enrollment code: <code>{code}</code> (one use, 10 min)\n\nTap the button → allow biometrics "
+                       "→ type the code → Face ID. From then on Telegram input needs your Face ID.",
+        "lock.enroll_dm": "🔑 Enrollment code sent to the private chat with the bot.",
+        "lock.held": "🔒 Bot locked: {why}. No Face ID device is enrolled yet, so this lock is lifted only on the "
+                     "host terminal: <code>claude-tg lock trust</code> (the new login is yours) or "
+                     "<code>claude-tg lock unlock</code>; or enroll with a code from <code>claude-tg lock enroll</code>.",
+        "lock.added": "🔑 Add another phone: an enrolled phone opens 🔓 → ➕ Add device (Face ID) and shows a code; "
+                      "or <code>claude-tg lock enroll</code> on the host. Codes never come through Telegram once a "
+                      "device is enrolled.",
         "in_topic": "/{cmd} works inside a topic.",
         "write_in_topic": "Please write inside a topic: each topic is a separate Claude session.",
         "general_handoff": "Sounds like a big task - opened a topic for it: <link>",
@@ -98,6 +119,28 @@ S = {
         "cmd.verbose": "Подробный ход работы вкл/выкл", "cmd.quiet": "Тихая тема: остаётся только итоговый ответ",
         "cmd.rename": "Переименовать тему: /rename <название>",
         "cmd.delete": "Удалить тему и забыть сессию", "cmd.help": "Как работает бот",
+        "lock.toast": "🔒 Заблокировано: сначала разблокируйте Face ID",
+        "lock.btn": "🔓 Разблокировать (Face ID)", "lock.btn_dm": "🔓 Разблокировать в личке",
+        "lock.locked": "🔒 Бот заблокирован ({why}). Сообщения, отправленные под блокировкой, не выполняются: "
+                       "разблокируйте и отправьте снова.",
+        "lock.why_default": "истёк срок разблокировки",
+        "lock.open": "🔓 Разблокировано до {until}. Нажмите, чтобы продлить.",
+        "lock.unlocked": "🔓 Разблокировано до {until}.",
+        "lock.stepup": "🔐 Нужен свежий Face ID:\n{what}\n\nПодтвердите - Claude повторит.",
+        "lock.approved": "✅ Подтверждено - Claude повторяет.",
+        "lock.killed": "🔒 Бот заблокирован: {why}. Остановлено задач: {n}.",
+        "lock.killed_pending": "⏹ {why}: остановлено задач: {n}. Бот ещё не защищён (нет устройства с Face ID), "
+                               "поэтому продолжает работать: /unlock - подключить этот телефон.",
+        "lock.enroll": "🔑 Блокировка устройством: защита ещё не включена - нет устройства с Face ID, бот работает "
+                       "как обычно.\n\nКод подключения: <code>{code}</code> (одноразовый, 10 мин)\n\nНажмите кнопку → "
+                       "разрешите биометрию → введите код → Face ID. Дальше ввод из Telegram требует вашего Face ID.",
+        "lock.enroll_dm": "🔑 Код подключения отправлен в личку с ботом.",
+        "lock.held": "🔒 Бот заблокирован: {why}. Устройства с Face ID ещё нет, поэтому снять блокировку можно только "
+                     "в терминале хоста: <code>claude-tg lock trust</code> (новый вход ваш) или "
+                     "<code>claude-tg lock unlock</code>; или подключить телефон кодом из <code>claude-tg lock enroll</code>.",
+        "lock.added": "🔑 Ещё один телефон: на подключённом телефоне 🔓 → ➕ Добавить устройство (Face ID) покажет код; "
+                      "или <code>claude-tg lock enroll</code> на хосте. Когда устройство уже подключено, коды через "
+                      "Telegram не приходят.",
         "in_topic": "/{cmd} работает внутри темы.",
         "write_in_topic": "Пишите, пожалуйста, внутри темы: каждая тема - отдельная сессия Claude.",
         "general_handoff": "Звучит как большая задача — завёл под неё топик: <link>",

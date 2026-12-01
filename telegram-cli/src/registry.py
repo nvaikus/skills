@@ -9,6 +9,7 @@ COMMANDS = {
     "logout": ("src.commands.auth.logout", "end the session on Telegram and delete it locally"),
     "accounts": ("src.commands.auth.accounts", "accounts logged in on this machine (offline)"),
     "whoami": ("src.commands.auth.whoami", "the current account"),
+    "sessions": ("src.commands.auth.sessions", "devices / apps logged in to the account (active sessions)"),
     "chats": ("src.commands.chats.chats", "your dialogs, filtered by name/type"),
     "user-find": ("src.commands.chats.user_find", "find users, bots, groups, channels: contacts, @username, global"),
     "history": ("src.commands.messages.history", "recent messages of one chat"),
