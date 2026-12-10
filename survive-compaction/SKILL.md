@@ -1,6 +1,6 @@
 ---
 name: survive-compaction
-description: Keeps long Claude Code work recoverable across auto-compaction. Deterministic hooks measure context size and order the model to write a progress doc before compaction (main session and every subagent/teammate), order it to re-read and update that doc right after compaction, and archive each compaction summary. Ships a shell-independent contract and a bash + jq implementation that comes with tests, an installer, a self-test and an uninstaller. Use when installing these hooks on a machine, porting them to PowerShell or another runtime, tuning the token limits, migrating from compact-guard, or debugging why a progress-doc order did or did not appear. Triggers - context got compacted and work was lost, survive compaction, progress doc hooks, context size reminder, auto-compact threshold, PreCompact / PostCompact hook, statusline context counter, checkpoint.
+description: Hooks that keep long Claude Code work recoverable across auto-compaction: they order a progress doc before compaction (main session and every subagent/teammate) and a re-read right after it, and archive each summary. Bash + jq, with installer and self-test. Use when installing these hooks, porting them (e.g. PowerShell), tuning token limits, migrating from compact-guard, or debugging a missing progress-doc order. Triggers - survive compaction, progress doc hooks, context size reminder, auto-compact threshold, PreCompact / PostCompact hook, statusline context counter, checkpoint.
 ---
 
 # survive-compaction

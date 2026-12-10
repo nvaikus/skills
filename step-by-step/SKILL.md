@@ -1,6 +1,6 @@
 ---
 name: step-by-step
-description: Puts Claude into a one-decision-at-a-time cadence for planning and design talks. Every meaningful choice is offered as a short standalone proposal, and Claude waits for the user's go-ahead before raising the next one, so an early wrong call is caught before later choices are built on it. Use whenever the user invokes it as a slash command, asks to slow down, says "go step by step" or "one thing at a time", wants to "discuss first, before doing everything", tells Claude to "stop planning ahead", or signals that a previous all-at-once answer was hard to review. Lasts through the planning part of the current task and switches itself off once the plan is agreed; it shapes the discussion only, never the execution of agreed work. Triggers - step by step, one at a time, slow down, don't plan everything at once, let's agree first, too much at once, по шагам, давай по одному.
+description: One-decision-at-a-time cadence for planning and design talks: each meaningful choice comes as a short standalone proposal, and Claude waits for the user's go-ahead before the next, so an early wrong call is caught before others build on it. Use when the user invokes it, asks to slow down, to agree first before doing everything, to stop planning ahead, or found an all-at-once answer hard to review. Shapes planning only, never execution; switches off once the plan is agreed. Triggers - step by step, one at a time, slow down, let's agree first, too much at once, по шагам, давай по одному.
 ---
 
 # step-by-step

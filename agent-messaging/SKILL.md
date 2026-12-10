@@ -1,6 +1,6 @@
 ---
 name: agent-messaging
-description: How agents inside one Claude Code session talk to each other directly with SendMessage - teammate to teammate, teammate to lead - without relaying through the orchestrator. Covers addressing by name, what success means, how and when messages arrive, how to wait, how to hand in a result, and how a lead should brief a team so peers can find and coordinate with each other. Use when you are a spawned teammate/subagent that must message a peer, wait for an answer or hand results to the lead; also for a lead whose spawned teammates must coordinate. Triggers - message another agent, send to teammate, reply to peer, wait for teammate, report back to main, teammates coordinate, SendMessage, agent team protocol, agent-messaging, agent-courier.
+description: How agents inside one Claude Code session message each other directly with SendMessage (teammate to teammate, teammate to lead) without relaying through the orchestrator: addressing, delivery, waiting, handing in results, briefing a team. Use when you are a spawned teammate/subagent that must message a peer, wait for an answer or hand results to the lead; also for a lead whose teammates must coordinate. Triggers - message another agent, send to teammate, reply to peer, wait for teammate, report back to main, teammates coordinate, SendMessage, agent team protocol, agent-courier.
 ---
 
 # agent-messaging

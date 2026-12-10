@@ -1,6 +1,6 @@
 ---
 name: skilltap
-description: Installs single Claude Code skills from any git repo (GitHub, GitLab, any git URL) and keeps them updated on session start; reconciles an admin-managed skill list; publishes skill edits back through the source clone. Use when the user gives a link to a skill (SKILL.md or a skill folder in a repo) and wants it installed, asks to update/refresh tracked skills, stop tracking or remove one, check which skills are outdated, or edit/improve a skill that skilltap tracks. Triggers - install this skill, add skill from github, update my skills, skill status, untrack skill, edit a tracked skill, publish skill fix, skilltap. NOT for writing a new skill from scratch (that's skill-creator).
+description: Installs single Claude Code skills from any git repo and keeps them updated on session start; reconciles an admin-managed skill list; publishes skill edits back through the source clone. Use when the user links a skill (SKILL.md or a skill folder in a repo) to install, wants tracked skills updated, untracked or removed, asks which are outdated, or edits a skill skilltap tracks. Triggers - install this skill, add skill from github, update my skills, skill status, untrack skill, edit a tracked skill, publish skill fix, skilltap. NOT for writing a new skill from scratch (that's skill-creator).
 ---
 
 # skilltap
