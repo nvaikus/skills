@@ -20,7 +20,7 @@
 
 ## How it works (seen live on olx.pt; the EU sites share one frontend)
 
-- Signed-in check = `/myaccount/answers/` stays on www (conversation list) instead of redirecting to `login.olx.<tld>`. The redirect is client-side, after load.
+- Signed-in check = `/myaccount/answers/` stays on www (conversation list) instead of redirecting to `login.olx.<tld>` / `auth.olx.<tld>` (sign-in form). The redirect is client-side, after load.
 - `msg send` / `msg list --id`: listing id/URL → offer API (url, seller name, `contact.chat`; chat off → exit 2 before the browser) → ad page → its own "Enviar mensagem" button (`data-testid=ad-contact-message-button`). OLX routes to the existing conversation `/myaccount/answer/<cid>/` or a new one `/myaccount/answer/new/?ad_id=…&user_uuid=…`, so a second message lands in the same thread.
 - Composer: `textarea[name="message.text"]` + the form's `button[type=submit]` (shown once there is text); max 5000 chars.
 - Bubbles: `data-testid=sent-message | received-message` (aria-label names the sender), text `[data-testid=message]`, `[data-testid=message-status-label]` = time, or a sending / undelivered / read note. Sent = a new own bubble with the text whose label shows a digit (time).

@@ -7,7 +7,9 @@
   const WWW = 'https://' + P.host;
   const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
   // live 2026-11-15 olx.pt: signed out, /myaccount/* redirects (client side) to login.olx.<tld>/?client_id=...
-  const onLogin = () => /^https?:\/\/login\.olx\./.test(page.url());
+  // live 2026-12-15 olx.pt: the sign-in form itself is on auth.olx.<tld>/u/login/identifier (Auth0 universal login)
+  const LOGIN_HOST = /^https?:\/\/(login|auth)\.olx\./;
+  const onLogin = () => LOGIN_HOST.test(page.url());
   // live 2026-11-15: access_token lives 24 h, the login.olx.<tld> session (SID) 29 days; an expired token bounces
   // through login.* and back by itself. Signed out = still on login.* after LOGIN_SETTLE ms.
   const LOGIN_SETTLE = 6000;
@@ -55,7 +57,7 @@
     await page.goto(url, {timeout: T.nav, waitUntil: 'domcontentloaded'});
     await page.waitForLoadState('load', {timeout: T.nav}).catch(() => {});
     if (onLogin()) {  // maybe a token refresh bouncing back
-      await page.waitForURL(u => !/^https?:\/\/login\.olx\./.test(String(u)), {timeout: LOGIN_SETTLE}).catch(() => {});
+      await page.waitForURL(u => !LOGIN_HOST.test(String(u)), {timeout: LOGIN_SETTLE}).catch(() => {});
       if (onLogin()) throw LOGIN;
     }
     await checkCaptcha();
