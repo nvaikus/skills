@@ -173,6 +173,37 @@ def _call(args, timeout):
                        " (browser hung?): `playwright-cli -s=<session> detach`, stop the browser, rerun") from None
 
 
+DETACH_TIMEOUT = 20  # s: best-effort `playwright-cli detach` at the end of a command
+_held = set()  # sessions this process holds right now (hold() is re-entrant)
+
+
+def detach(name):
+    """Best effort, never fails the command: end the playwright-cli daemon of this session. Chrome and its
+    session-only sign-in cookies stay; the next command re-attaches in ~2 s. Left attached, the daemon lives on
+    forever and grows (live 2026-12-17: 2.5 GB RSS in 7.5 h)."""
+    try:
+        _call([f"-s={name}", "detach"], DETACH_TIMEOUT)
+    except (CliError, OSError, subprocess.SubprocessError):
+        pass
+
+
+@contextlib.contextmanager
+def hold(cfg, lock_wait=LOCK_WAIT):
+    """One command's turn in the browser session: session lock, then detach on the way out (still under the lock,
+    so it never cuts off the next command). Re-entrant: a command running several actions takes it once."""
+    name = session(cfg)
+    if name in _held:
+        yield
+        return
+    with session_lock(cfg, lock_wait):
+        _held.add(name)
+        try:
+            yield
+        finally:
+            _held.discard(name)
+            detach(name)
+
+
 def debug_up(cfg):
     """Something listens on the debug port (a TCP connect; core/http stays the only URL opener)."""
     try:
@@ -269,14 +300,21 @@ def ensure_open(cfg, name, url="about:blank"):
     return True
 
 
+# The working tab ends on about:blank: an idle site page keeps growing its renderer (live 2026-12-17: the ebay CLI's
+# ebay.de home, 1.4 GB after 18 days). Kept when a human acts on it (not signed in: the sign-in page) and on a failure
+# (live DOM).
+BLANK = ("  if (res && res.status === 'ok' && res.logged_in !== false && !home.isClosed() && home.url() !== 'about:blank')\n"
+         "    await home.goto('about:blank', {timeout: 10000}).catch(() => {});\n")
+
+
 def script(action, params):
     body = (JS / f"{action}.js").read_text(encoding="utf-8")
     prelude = (JS / "prelude.js").read_text(encoding="utf-8")
     return ("async page => {\n  const P = " + json.dumps(params, ensure_ascii=False) + ";\n"
-            + prelude + "\n  let step = 'start';\n  try {\n" + body
+            + prelude + "\n  let step = 'start';\n  const home = page;\n  const res = await (async () => {\n  try {\n" + body
             + "\n  } catch (e) {\n    if (e === LOGIN) return {status: 'login', url: page.url()};\n"
             + "    if (e === CAPTCHA) return {status: 'captcha', url: page.url()};\n"
-            + "    return await fail(step, String((e && e.message) || e));\n  }\n}\n")
+            + "    return await fail(step, String((e && e.message) || e));\n  }\n  })();\n" + BLANK + "  return res;\n}\n")
 
 
 def dump_text(res):
@@ -319,7 +357,7 @@ def interpret(cfg, action, out):
 
 def run(cfg, action, params, host, lock_wait=LOCK_WAIT):
     """Run js/<action>.js in the olx browser session on www.olx.<site> -> result dict (status ok)."""
-    with session_lock(cfg, lock_wait):
+    with hold(cfg, lock_wait):
         return _run(cfg, action, params, host)
 
 

@@ -2,7 +2,9 @@
 import json
 import os
 import re
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -18,13 +20,14 @@ LINE = {"id": "111111111111", "title": "ThinkPad", "price": "EUR 10,00", "shippi
 
 
 class FakePw:
-    """Replaces browser._call: answers `list`, `attach`, `run-code` (reads the generated script)."""
+    """Replaces browser._call: answers `list`, `attach`, `detach`, `run-code` (reads the generated script)."""
 
     def __init__(self, results=None, is_open=True):
         self.results = results or {}
         self.open = is_open
         self.name = "ebay"
         self.calls, self.scripts = [], {}
+        self.detach_error = False
 
     def __call__(self, args, timeout):
         self.calls.append(args)
@@ -34,6 +37,11 @@ class FakePw:
         if args[1] == "attach":
             self.open, self.name = True, args[0].removeprefix("-s=")
             return ok("attached")
+        if args[1] == "detach":
+            if self.detach_error:
+                raise browser.CliError("playwright-cli detach gave no answer in 20 s")
+            self.open = False
+            return ok("detached")
         script = Path(args[-1].split("=", 1)[1])
         action = re.match(r"run-(\w+?)-\d+\.js", script.name).group(1)
         text = script.read_text()
@@ -46,6 +54,32 @@ class FakePw:
     def params(self, action):
         return json.loads(re.search(r"const P = (.*);\n", self.scripts[action]).group(1))
 
+
+NODE_PAGE = r"""
+const cases = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
+(async () => {
+  const out = [];
+  for (const c of cases) {
+    const fn = eval(c.script);  // a syntax error fails here
+    if (!c.url) { out.push(null); continue; }
+    const page = {u: c.url, gotos: [], url() { return this.u; }, isClosed() { return false; },
+                  async goto(u) { this.gotos.push(u); this.u = u; }};
+    out.push({res: await fn(page), gotos: page.gotos});
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def node_run(cases):
+    """Generated run-code scripts in one node process: (script, start url or None = only parse) -> [{res, gotos}]."""
+    d = Path(tempfile.mkdtemp())
+    (d / "cases.json").write_text(json.dumps([{"script": s, "url": u} for s, u in cases]))
+    (d / "h.js").write_text(NODE_PAGE)
+    r = subprocess.run([shutil.which("node"), str(d / "h.js"), str(d / "cases.json")], capture_output=True, text=True,
+                       timeout=30)
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
 
 class AccountBase(Base):
     def pw(self, up=True, **kw):
@@ -274,6 +308,83 @@ class TestRailsBrowser(unittest.TestCase):
         for p in (ROOT / "src" / "api" / "js").glob("*.js"):
             for n, line in enumerate(p.read_text().splitlines(), 1):
                 self.assertIsNone(pat.search(line), f"{p.name}:{n}: {line.strip()}")
+
+
+class TestDetach(AccountBase):
+    """Every command that drove the browser detaches the playwright-cli daemon (it otherwise lives on and grows)."""
+
+    def test_detach_after_ok_human_step_and_failure(self):
+        for res, rc in (({"status": "ok", "lines": [], "rows": []}, 0), ({"status": "login"}, 5),
+                        ({"status": "fail", "step": "x", "error": "Timeout"}, 1)):
+            fake = self.pw(is_open=False, results={"cart_list": res})
+            self.assertEqual(run(*('cart', 'list'))[0], rc, res)
+            self.assertEqual(fake.calls[-1], ["-s=ebay", "detach"], res)
+            self.assertFalse(fake.open)
+
+    def test_detach_when_run_code_hangs(self):
+        fake = self.pw()
+        real = fake.__call__
+
+        def hang(args, timeout):
+            if "run-code" in args:
+                fake.calls.append(args)
+                raise browser.CliError("playwright-cli run-code gave no answer")
+            return real(args, timeout)
+        with mock.patch.object(browser, "_call", hang):
+            self.assertEqual(run(*('cart', 'list'))[0], 1)
+        self.assertEqual(fake.calls[-1], ["-s=ebay", "detach"])
+
+    def test_detach_failure_never_fails_the_command(self):
+        fake = self.pw(results={"cart_list": {"status": "ok", "lines": [], "rows": []}})
+        fake.detach_error = True
+        self.assertEqual(run(*('cart', 'list'))[0], 0)
+        self.assertEqual(fake.calls[-1], ["-s=ebay", "detach"])
+
+    def test_busy_session_is_not_detached(self):
+        import fcntl
+        from src.core import paths
+        fake = self.pw()
+        with open(paths.sub("browser") / "ebay.lock", "w") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            with self.assertRaises(browser.Busy):
+                with browser.hold({}, 0):
+                    pass
+        self.assertNotIn(["-s=ebay", "detach"], fake.calls)
+
+    def test_hold_is_reentrant_one_detach(self):
+        fake = self.pw()
+        with browser.hold({}):
+            with browser.hold({}):
+                pass
+            self.assertEqual(fake.calls, [])
+        self.assertEqual(fake.calls, [["-s=ebay", "detach"]])
+
+
+class TestBlankTab(unittest.TestCase):
+    """The working tab ends on about:blank after a done action; kept for a human step and on a failure."""
+
+    def script(self, body):
+        d = Path(tempfile.mkdtemp())
+        (d / "prelude.js").write_text((browser.JS / "prelude.js").read_text())
+        (d / "probe.js").write_text(body)
+        with mock.patch.object(browser, "JS", d):
+            return browser._script("probe", {"T": browser.TIMEOUTS})
+
+    def test_blank_only_when_done_and_every_action_parses(self):
+        if not shutil.which("node"):
+            self.skipTest("node not on PATH")
+        cases = [("return {status: 'ok', rows: []};", True), ("return {status: 'ok', logged_in: true};", True),
+                 ("return {status: 'ok', logged_in: false};", False), ("throw LOGIN;", False),
+                 ("throw CAPTCHA;", False), ("return {status: 'fail', step: 'x'};", False)]
+        actions = [js.stem for js in sorted(browser.JS.glob("*.js")) if js.stem != "prelude"]
+        out = node_run([(self.script(b), "https://www.example.com/") for b, _ in cases]
+                       + [(self.script("return {status: 'ok'};"), "about:blank")]
+                       + [(browser._script(a, {}), None) for a in actions])
+        for (body, blank), o in zip(cases, out):
+            self.assertEqual(o["gotos"], ["about:blank"] if blank else [], body)
+            self.assertIn(o["res"]["status"], ("ok", "login", "captcha", "fail"))
+        self.assertEqual(out[len(cases)]["gotos"], [])  # already blank: no extra navigation
+        self.assertTrue(actions)
 
 
 if __name__ == "__main__":
