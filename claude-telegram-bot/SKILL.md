@@ -49,7 +49,7 @@ claude-tg local-api install|status|uninstall   # optional local Bot API server: 
 - Group mode: one forum supergroup (`group_id`) shared by `allowed_users`, all equal, every topic visible to all.
 - Peer bots: another bot in our group is heard only when it addresses us (`claude-tg bots add`); loop guard `bot_turns_max`.
 - Who a group message is for: a person's message runs claude only when it is for the bot (mention, `/cmd`, reply to us, bare message right after ours).
-- Bot behavior: one topic = one session, parallel topics, status line, in-topic commands, files/voice, restart-safe queue, slow-reply logs.
+- Bot behavior: one topic = one session, parallel topics, status line, in-topic commands, files/voice, restart-safe queue, slow-reply logs, cache handoff (an hour-idle topic continues in a fresh session from its progress doc).
 - notify: bot → owner from scripts/jobs (`--topic KEY`, `--keep`, `--replace`, `--file`); opt-in auto-triage opens a 🔎 topic per event.
 - spawn / send: scripts open or prompt topics through the running service; `alive` checks a topic.
 

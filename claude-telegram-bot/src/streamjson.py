@@ -42,6 +42,7 @@ class Event:
                               # result: permission denials in the turn
     uuids: tuple = ()         # result: our stdin line uuids it answers (a blocked line is never replayed)
     hook: bool = False        # result: text is a hook's block reason, not a model answer
+    ctx: int = 0              # result: context tokens of the turn's last top-level request (input + cache read/write)
 
 
 def _short(s: str, n: int = 60) -> str:
@@ -80,6 +81,7 @@ class Parser:
         self.tools = {}  # tool_use_id -> tool name (a denial names only the id)
         self.hook = ""   # last hook block / denial message this turn
         self.started = ""  # uuid of the stdin line claude started last (command_lifecycle)
+        self.ctx = 0  # context size of the last top-level request (its assistant message usage)
 
     def feed(self, line: str) -> list:
         line = line.strip()
@@ -141,6 +143,10 @@ class Parser:
                 return [Event("text_end", self.text)]
             return []
         if t == "assistant":
+            u = (d.get("message") or {}).get("usage") or {}
+            if not sub and u:
+                self.ctx = sum(int(u.get(k) or 0) for k in
+                               ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")) or self.ctx
             out = []
             for block in (d.get("message") or {}).get("content") or []:
                 if block.get("type") == "tool_use":
@@ -162,5 +168,6 @@ class Parser:
                 uuids = [started]
             return [Event("result", text, d.get("session_id"), bool(d.get("is_error")),
                           d.get("num_turns") or 0, d.get("duration_api_ms") or 0,
-                          count=len(d.get("permission_denials") or []), uuids=tuple(uuids), hook=is_hook)]
+                          count=len(d.get("permission_denials") or []), uuids=tuple(uuids), hook=is_hook,
+                          ctx=self.ctx)]
         return []

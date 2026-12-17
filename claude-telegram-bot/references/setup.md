@@ -54,6 +54,7 @@ Contents: Config `~/.config/claude-tg/config.json` · Group mode · Owner groups
 | `allowed_users` | `[]` | group mode: Telegram user ids allowed to write / press ⏹; empty = nobody (fail closed, `doctor` FAIL) |
 | `allowed_bots` | `[]` | groups (both kinds): peer bot ids heard when they address this bot; set via `claude-tg bots add` (SKILL.md, Peer bots) |
 | `bot_turns_max` | 6 | peer-bot messages answered in a row per topic without a human message; then ignored there until a human writes; 0 = no cap |
+| `cache_handoff` | on | `{"enabled": true, "idle": 3300, "until": 3570, "min_ctx": 50000}`: a topic idle `idle`..`until` s (prompt cache still warm) with a context ≥ `min_ctx` tokens saves its state to a progress doc in a silent turn; the next message starts a fresh session from that doc (`references/behavior.md`). `{"enabled": false}` = off |
 | `people_aliases` | `{}` | user id → extra names people call them by (`{"123": ["Al"]}`): addressing rule + `Name:` header rewrite (SKILL.md, Addressing people) |
 
 Restart after edits or skill updates: `claude-tg restart` (waits until no run is active).

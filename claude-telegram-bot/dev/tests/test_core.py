@@ -3702,3 +3702,123 @@ class ShortTitles(unittest.TestCase):
             self.assertTrue(inbox.topic_rename(same, cfg, 50, "Страховка Альбы", chat=1)["unchanged"])
             with self.assertRaises(TgError):
                 inbox.topic_rename(FakeBot({"editForumTopic": "Bad Request: message thread not found"}), cfg, 51, "x", chat=1)
+
+
+class CacheHandoff(Inject):
+    """An idle topic about to lose its 1 h prompt cache saves to a progress doc; the next message starts fresh."""
+    OPTS = config.HANDOFF
+
+    def test_result_carries_last_top_level_context(self):
+        p = streamjson.Parser("/w")
+        usage = {"input_tokens": 10, "cache_read_input_tokens": 50000, "cache_creation_input_tokens": 2000}
+        lines = [j(type="assistant", parent_tool_use_id=None, message={"content": [], "usage": usage}),
+                 j(type="assistant", parent_tool_use_id="toolu_1", message={"content": [], "usage":
+                                                                            {"input_tokens": 999999}}),
+                 j(type="result", is_error=False, num_turns=1, result="ok", session_id=SID)]
+        ev = [e for line in lines for e in p.feed(line)]
+        self.assertEqual(ev[-1].ctx, 52010)  # a subagent's request is not the session's context
+
+    def test_due_only_idle_warm_big_and_not_failed(self):
+        now, t = 10000.0, {"session_id": "s", "last_result": 10000.0 - 3400, "ctx": 90000}
+        self.assertTrue(bridge.handoff_due(t, now, self.OPTS))
+        self.assertFalse(bridge.handoff_due(t, now, None))                              # off
+        self.assertFalse(bridge.handoff_due(dict(t, ctx=20000), now, self.OPTS))        # short session
+        self.assertFalse(bridge.handoff_due(dict(t, last_result=now - 600), now, self.OPTS))   # recent
+        self.assertFalse(bridge.handoff_due(dict(t, last_result=now - 4000), now, self.OPTS))  # cache gone already
+        self.assertFalse(bridge.handoff_due(dict(t, session_id=None), now, self.OPTS))  # handed off / new
+        self.assertFalse(bridge.handoff_due(dict(t, handoff_failed="s"), now, self.OPTS))
+        self.assertTrue(bridge.handoff_due(dict(t, handoff_failed="old"), now, self.OPTS))
+        self.assertIsNone(config.handoff({"cache_handoff": {"enabled": False}}))
+        self.assertEqual(config.handoff({"cache_handoff": {"min_ctx": 5}})["min_ctx"], 5)
+
+    def test_doc_path(self):
+        with tempfile.NamedTemporaryFile(suffix=".md") as f:
+            self.assertEqual(bridge.doc_path(f"Updated.\n`{f.name}`."), f.name)
+            self.assertIsNone(bridge.doc_path("/nope/missing.md"))
+            self.assertIsNone(bridge.doc_path(""))
+
+    def idle(self, b, key=50, ctx=90000, ago=3400):
+        import time
+        b.store.update(key, last_result=time.time() - ago, ctx=ctx)
+
+    def test_busy_and_short_topics_are_left_alone(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "STATE_DIR", Path(d)), \
+                mock.patch.object(runner, "Run", FakeRun), mock.patch.object(bridge.Worker, "rename"):
+            FakeRun.runs = []
+            b = self.bridge(d)
+            self.idle(b, ctx=20000)
+            b.sweep()
+            self.assertNotIn("50", b.workers)  # short: nothing
+            self.idle(b)
+            w = b.worker(1, 50)
+            w.put(self.msg(1, "long job"))
+            until(lambda: FakeRun.runs and FakeRun.runs[0].lines)
+            b.sweep()  # a run is on: busy
+            self.assertEqual((FakeRun.runs[0].lines, w.saving), (["long job"], False))
+            FakeRun.runs[0].stop()
+            until(lambda: w.run is None)
+            b.store.pend("7", thread=50, chat=1, topic="50", msgs=self.msg(7, "x"), started=False)
+            b.sweep()  # a pending request: busy
+            self.assertFalse(w.saving)
+            self.assertEqual(len(FakeRun.runs), 1)
+            w.close()
+
+    def test_save_is_silent_then_next_message_starts_fresh_from_the_doc(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "STATE_DIR", Path(d)), \
+                mock.patch.object(runner, "Run", FakeRun), mock.patch.object(bridge.Worker, "rename"):
+            FakeRun.runs = []
+            doc = Path(d) / "progress.md"
+            doc.write_text("# state")
+            b = self.bridge(d)
+            self.idle(b)
+            b.sweep()
+            until(lambda: FakeRun.runs and FakeRun.runs[0].lines)
+            r = FakeRun.runs[0]
+            self.assertEqual(r.lines, [bridge.SAVE_PROMPT])
+            self.assertIn("s50", r.argv)  # the warm session is resumed for the save
+            w = b.workers["50"]
+            w.put(self.msg(2, "and now?"))  # arrives during the save: waits for the fresh session
+            self.assertEqual(len(r.lines), 1)
+            for e in (self.E("session", "m", "s50"), self.E("user", "u1"), self.E("turn"), self.E("text", "x"),
+                      self.E("tool", "🔧 Bash", name="Bash"), self.E("result", f"Saved:\n{doc}", "s50", ctx=95000)):
+                r.ev.put(e)
+            until(lambda: not r.open)
+            self.assertEqual([m for m, p in b.bot.calls if not m.startswith("get")], [])  # nothing showed in the topic
+            r.ev.put(None)
+            until(lambda: len(FakeRun.runs) == 2 and FakeRun.runs[1].lines)
+            t = b.store.topic(50)
+            self.assertEqual((t["session_id"], t["handoff"], t["prev_session"]), (None, str(doc), "s50"))
+            self.assertEqual(b.store.pending()["2"]["started"], True)
+            r2 = FakeRun.runs[1]
+            self.assertNotIn("s50", r2.argv)  # fresh session, no --resume
+            self.assertTrue(r2.lines[0].startswith(bridge.HANDOFF_NOTE.format(path=doc, sid="s50")))
+            self.assertTrue(r2.lines[0].endswith("and now?"))
+            for e in (self.E("session", "m", "s2"), self.E("user", "u1"), self.E("result", "go on", "s2", ctx=30000)):
+                r2.ev.put(e)
+            until(lambda: self.answers(b) == ["go on"])
+            t = b.store.topic(50)
+            self.assertEqual((t["session_id"], t["handoff"], t["ctx"]), ("s2", None, 30000))
+            r2.ev.put(None)
+            until(lambda: w.run is None)
+            w.close()
+
+    def test_save_without_a_doc_keeps_the_session(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "STATE_DIR", Path(d)), \
+                mock.patch.object(runner, "Run", FakeRun), mock.patch.object(bridge.Worker, "rename"):
+            FakeRun.runs = []
+            b = self.bridge(d)
+            self.idle(b)
+            b.sweep()
+            until(lambda: FakeRun.runs and FakeRun.runs[0].lines)
+            r = FakeRun.runs[0]
+            for e in (self.E("session", "m", "s50"), self.E("user", "u1"), self.E("result", "no doc here", "s50")):
+                r.ev.put(e)
+            until(lambda: not r.open)
+            r.ev.put(None)
+            until(lambda: not b.workers["50"].saving)
+            t = b.store.topic(50)
+            self.assertEqual((t["session_id"], t["handoff_failed"], t.get("handoff")), ("s50", "s50", None))
+            self.idle(b)
+            b.sweep()  # this session never retries
+            self.assertEqual(len(FakeRun.runs), 1)
+            b.workers["50"].close()

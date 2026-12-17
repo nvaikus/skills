@@ -46,8 +46,20 @@ DEFAULTS = {
     "allowed_bots": [],          # groups: peer bot ids heard when they address this bot (reply / @mention / /cmd@us)
     "bot_turns_max": 6,          # bot messages answered in a row per topic with no human message between; 0 = no cap
     "device_lock": {},           # opt-in Face ID lock of Telegram input (devicelock.py); {"enabled": true, "url": ...}
+    "cache_handoff": {},         # idle topic -> progress doc + fresh session before the prompt cache expires (handoff())
     "people_aliases": {},        # user id -> extra names people call them by ("Sasha"): the addressing rule + header rewrite
 }
+
+
+HANDOFF = {"enabled": True, "idle": 3300, "until": 3570, "min_ctx": 50000}
+
+
+def handoff(cfg: dict):
+    """Cache handoff settings (`cache_handoff` over HANDOFF): a topic idle `idle`..`until` s (the 1 h prompt cache
+    still warm) with a context of `min_ctx`+ tokens saves its state to a progress doc in a silent turn; the next
+    message starts a fresh session from that doc. None = off."""
+    c = dict(HANDOFF, **(cfg.get("cache_handoff") or {}))
+    return c if c.get("enabled") else None
 
 
 def group_id(cfg: dict):

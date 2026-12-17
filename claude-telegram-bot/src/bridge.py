@@ -47,6 +47,42 @@ GROUP_SERVICE = ("new_chat_members", "left_chat_member", "new_chat_title", "new_
                  "boost_added", "chat_background_set", "users_shared", "chat_shared")
 IGNORED_LOG = 3600  # groups: one log line per ignored source (chat / user / General) per hour
 TITLE_PROMPT = titles.TITLE_PROMPT
+# Cache handoff (config.handoff): the prompt cache lives 1 h; a topic idle longer re-writes its whole context on
+# the next message. Just before that, a silent turn saves the state to a progress doc; the next message starts a
+# fresh session that reads it.
+HANDOFF_EVERY = 60  # s between sweeps of idle topics
+SAVE_PROMPT = ("[claude-tg: this topic has been idle almost an hour; the prompt cache expires soon. The bridge now "
+               "closes this session: the next message in the topic starts a fresh session that gets only your "
+               "progress doc. Write or update the progress doc of the work in this topic now (baseline \"Progress "
+               "doc\": ~/.claude/progress/<repo>-<task-slug>.md; reuse the one you already keep): goal, key "
+               "decisions, done / pending, next step, file paths, the github-tasks ref if this is a board task, and "
+               "what the user asked last or is expected to answer. Do nothing else: no other tools, no messages. "
+               "Nobody sees this answer: reply with only the doc's absolute path.]")
+HANDOFF_NOTE = ("[claude-tg: this topic's previous claude session was closed after an hour idle (its prompt cache "
+                "expired). Its state is in {path}: read it first and continue the work from it; don't ask the user "
+                "what you were doing. A missing detail: the previous session's transcript ({sid}.jsonl under "
+                "~/.claude/projects/).]\n\n")
+DOC_PATH = re.compile(r"(?:~|/)[^\s`'\"<>()\[\]]+\.md\b")
+
+
+def handoff_due(t: dict, now: float, opts) -> bool:
+    """A topic (state.json entry) whose session should save to a progress doc now: handoff on, a session idle
+    inside the window while its cache is still warm, a context big enough that re-reading the doc in a fresh
+    session is cheaper than re-caching it, and no failed save of this very session."""
+    if not opts or not t.get("session_id") or not t.get("last_result"):
+        return False
+    idle = now - t["last_result"]
+    return (opts["idle"] <= idle < opts["until"] and (t.get("ctx") or 0) >= opts["min_ctx"]
+            and t.get("handoff_failed") != t["session_id"])
+
+
+def doc_path(text):
+    """The progress doc a save turn names: the last `.md` path in its answer that is an existing file."""
+    for m in reversed(DOC_PATH.findall(text or "")):
+        path = os.path.expanduser(m.rstrip(".,;:"))
+        if os.path.isabs(path) and os.path.isfile(path):
+            return path
+    return None
 
 
 class Bridge:
@@ -91,6 +127,7 @@ class Bridge:
         self.stepups = {}  # request id -> {chat, thread, mid, at}
         self.kill_seen = None  # devicelock kill_seq last acted on (hard lock -> stop every run)
         self.was_pending = None  # devicelock pending (0 devices) at the last look: a reset -> offer a code again
+        self.handoff = config.handoff(cfg)  # cache handoff settings; None = off
 
     def key(self, chat, thread) -> str:
         """Topic key: thread id in the home chat, `<chat>:<thread>` in an owner group (thread ids collide)."""
@@ -717,7 +754,7 @@ class Bridge:
                     return self.say(chat, thread, self.s("delete_fail", e=e.description))
             self.forget(k, "/delete")
         elif cmd == "new":
-            self.store.update(k, session_id=None)
+            self.store.update(k, session_id=None, handoff=None)
             self.say(chat, thread, self.s("new", cwd=t["cwd"]))
         elif cmd == "stop":
             running = bool(w and w.run)
@@ -746,7 +783,7 @@ class Bridge:
             path = path.resolve()
             if not path.is_dir():
                 return self.say(chat, thread, self.s("cd_bad", path=path))
-            self.store.update(k, cwd=str(path), session_id=None)
+            self.store.update(k, cwd=str(path), session_id=None, handoff=None)
             self.say(chat, thread, self.s("cd_ok", path=path))
         else:
             self.worker(chat, thread).put([msg])  # unknown /command: let Claude see it
@@ -1042,6 +1079,44 @@ class Bridge:
                 log.exception("inbox loop")
             time.sleep(every)
 
+    # ---------- cache handoff ----------
+    def topic_chat(self, key):
+        """(chat, thread) of a state.json topic key: `<chat>:<thread>` in an owner group, else the home chat."""
+        chat, _, thread = str(key).rpartition(":")
+        return (int(chat) if chat else (self.group or self.owner)), int(thread)
+
+    def busy(self, key) -> bool:
+        """A topic with anything in flight: a run, a queued or pending request, a message burst still collecting."""
+        with self.lock:
+            w = self.workers.get(key)
+            if key in self.bursts or (w and (w.run or w.saving or not w.q.empty())):
+                return True
+        return any(str(e.get("topic", e.get("thread"))) == str(key) for e in self.store.pending().values())
+
+    def sweep(self, now=None):
+        """One pass: every idle topic whose cache is about to expire saves its state (Worker.save)."""
+        now = now or time.time()
+        if self.dl and self.dls.gated():  # device lock: nothing new runs while locked
+            return
+        for key in self.store.topic_keys():
+            t = self.store.topic(key)
+            if str(key).rpartition(":")[2] == str(GENERAL) or not handoff_due(t, now, self.handoff) or self.busy(key):
+                continue
+            chat, thread = self.topic_chat(key)
+            if chat is None or (":" in str(key) and chat not in self.group_chats):  # owner group since removed
+                continue
+            log.info("topic %s: idle %.0f min, context %s tokens: saving to a progress doc", key,
+                     (now - t["last_result"]) / 60, t.get("ctx"))
+            self.worker(chat, thread).save()
+
+    def _handoff_loop(self):
+        while not self.stopping:
+            time.sleep(HANDOFF_EVERY)
+            try:
+                self.sweep()
+            except Exception:
+                log.exception("handoff sweep")
+
     # ---------- main loop ----------
     def serve(self):
         me = self.bot.call("getMe")
@@ -1061,6 +1136,8 @@ class Bridge:
             self.start_lock()
         self.restore()
         threading.Thread(target=self._inbox_loop, daemon=True, name="inbox").start()
+        if self.handoff:
+            threading.Thread(target=self._handoff_loop, daemon=True, name="handoff").start()
         offset = None
         kinds = ["message", "stopped_message_generation", "callback_query", "my_chat_member"]  # + leave (membership)
         while True:
@@ -1163,6 +1240,8 @@ class Worker:
         self.last_draft = 0.0
         self.denials = set()  # tools denied by the permission mode this turn (one status line each)
         self.tripped = self.noticed = False  # leak filter: block's drafts suppressed / notice posted this turn
+        self.saving = False  # a cache-handoff save is queued or running: messages wait for the fresh session
+        self.silent = False  # the current process is that save: nothing shows in the topic
         threading.Thread(target=self._loop, daemon=True, name=f"topic-{thread}").start()
 
     @property
@@ -1184,7 +1263,7 @@ class Worker:
         self.b.store.pend(self.pk(msgs[-1]["message_id"]), thread=self.thread, chat=self.chat, topic=self.key,
                           msgs=msgs, started=False)
         with self.lock:
-            live = bool(self.run and self.run.open) and not self.closed
+            live = bool(self.run and self.run.open) and not self.closed and not self.saving
             if live:
                 self.preparing += 1  # holds stdin open until the prompt is built (voice, downloads)
         if live:
@@ -1214,6 +1293,9 @@ class Worker:
             msgs = self.q.get()
             if msgs is None or self.closed:
                 return
+            if msgs[-1].get("_save"):
+                self.saved()
+                continue
             with self.lock:
                 self.keys = [self.pk(msgs[-1]["message_id"])]
             self.b.store.pend(self.keys[0], started=True)
@@ -1233,6 +1315,43 @@ class Worker:
                 if not self.b.stopping:  # answered ones are gone already; a cut run keeps the rest for restore()
                     for k in keys:
                         self.b.store.unpend(k)
+
+    # ---------- cache handoff ----------
+    def save(self):
+        """Bridge.sweep: queue a silent save turn (nothing pending, no restore after a restart)."""
+        with self.lock:
+            if self.saving or self.closed:
+                return
+            self.saving = True
+        self.q.put([{"_save": True}])
+
+    def saved(self):
+        """The save turn: the session writes its progress doc; its path becomes the next session's handoff.
+        Messages that arrived meanwhile wait in the queue (never injected into this run) for that fresh session."""
+        b = self.b
+        try:
+            t = b.store.topic(self.key)
+            if not handoff_due(t, time.time(), b.handoff):  # a message came first: the session lives on
+                return
+            self.silent = True
+            self.execute([Batch([{"message_id": 0}], SAVE_PROMPT)])
+        except Exception:
+            log.exception("topic %s: handoff save failed", self.key)
+        finally:
+            self.silent = False
+            with self.lock:
+                self.run, self.keys, self.saving = None, [], False
+
+    def handed(self, ev):
+        """The save turn's result: a named, existing doc -> the session is closed (the next message starts fresh
+        with the doc); else it stays as is (handoff_failed: no retry for this session)."""
+        b, t = self.b, self.b.store.topic(self.key)
+        path = None if ev.is_error else doc_path(ev.text)
+        if not path:
+            log.warning("topic %s: handoff save named no doc (%s): session kept", self.key, ev.text.strip()[-200:])
+            return b.store.update(self.key, handoff_failed=t["session_id"])
+        b.store.update(self.key, session_id=None, handoff=path, prev_session=t["session_id"])
+        log.info("topic %s: session %s handed off to %s", self.key, t["session_id"], path)
 
     # ---------- prompts ----------
     def prompt(self, msgs):
@@ -1414,6 +1533,10 @@ class Worker:
                                          role) if x)
         if b.dl:  # step-up PreToolUse hook, merged with the topic's own settings
             settings = devicelock.hook_settings(settings)
+        note = not t["session_id"] and t.get("handoff") and not self.silent and thread != GENERAL
+        if note:  # first run after a cache handoff: the fresh session starts from the saved doc
+            batches[0].prompt = HANDOFF_NOTE.format(path=t["handoff"], sid=t.get("prev_session") or "?") + \
+                batches[0].prompt
         argv = runner.build_argv(b.claude, t["session_id"], b.cfg["claude_args"], b.cfg.get("permission_mode"),
                                  system or None, settings)
         run = runner.Run(argv, cwd, dict(b.env, **{config.RUN_TOPIC_ENV: str(thread), config.RUN_CHAT_ENV: str(chat)}))
@@ -1436,7 +1559,10 @@ class Worker:
             for ev in run.events():
                 now = time.monotonic()
                 marks.setdefault(ev.kind, now - t0)
-                if ev.kind in ("session", "turn", "thinking", "tool", "text", "text_end") and self.st is None:
+                if self.silent and ev.kind in ("turn", "thinking", "tool", "denied", "text", "text_end"):
+                    continue  # a handoff save shows nothing in the topic
+                if ev.kind in ("session", "turn", "thinking", "tool", "text", "text_end") and self.st is None \
+                        and not self.silent:
                     self.turn_begin()
                 if ev.kind in ("turn", "thinking", "tool", "text"):
                     self.post_interim()  # the run went on: the ended block was a message, not the answer
@@ -1491,8 +1617,15 @@ class Worker:
                             if bt:
                                 self.seen.append(bt)
                         answered, self.seen, self.idle = self.seen, [], True
-                    if ev.session_id:
-                        b.store.update(self.key, session_id=ev.session_id)
+                    b.store.update(self.key, last_result=time.time(), ctx=ev.ctx or t.get("ctx") or 0,
+                                   **({"session_id": ev.session_id} if ev.session_id else {}))
+                    if note and not ev.is_error:
+                        note = False
+                        b.store.update(self.key, handoff=None)
+                    if self.silent:
+                        self.handed(ev)
+                        self.maybe_close()
+                        continue
                     if ev.count:
                         log.info("topic %s: %d permission denial(s) this turn", thread, ev.count)
                     if not self.timing["results"] and t["session_id"] and ev.is_error and ev.num_turns == 0:
