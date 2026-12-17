@@ -60,8 +60,8 @@ SAVE_PROMPT = ("[claude-tg: this topic has been idle almost an hour; the prompt 
                "Nobody sees this answer: reply with only the doc's absolute path.]")
 HANDOFF_NOTE = ("[claude-tg: this topic's previous claude session was closed after an hour idle (its prompt cache "
                 "expired). Its state is in {path}: read it first and continue the work from it; don't ask the user "
-                "what you were doing. A missing detail: the previous session's transcript ({sid}.jsonl under "
-                "~/.claude/projects/).]\n\n")
+                "what you were doing. Only a detail the doc lacks: grep the previous session's transcript "
+                "({sid}.jsonl under ~/.claude/projects/), never read it whole.]\n\n")
 DOC_PATH = re.compile(r"(?:~|/)[^\s`'\"<>()\[\]]+\.md\b")
 
 
@@ -74,6 +74,14 @@ def handoff_due(t: dict, now: float, opts) -> bool:
     idle = now - t["last_result"]
     return (opts["idle"] <= idle < opts["until"] and (t.get("ctx") or 0) >= opts["min_ctx"]
             and t.get("handoff_failed") != t["session_id"])
+
+
+def warm_resume(t: dict, now: float, opts) -> bool:
+    """A handed-off topic whose next message comes while the save turn's cache is still warm: resume the old
+    session (a cache read) instead of a fresh one that re-reads the doc and re-caches its whole prompt."""
+    if t.get("session_id") or not t.get("handoff") or not t.get("prev_session") or not t.get("handoff_at"):
+        return False
+    return now - t["handoff_at"] < (opts or config.HANDOFF)["until"]
 
 
 def doc_path(text):
@@ -1350,7 +1358,7 @@ class Worker:
         if not path:
             log.warning("topic %s: handoff save named no doc (%s): session kept", self.key, ev.text.strip()[-200:])
             return b.store.update(self.key, handoff_failed=t["session_id"])
-        b.store.update(self.key, session_id=None, handoff=path, prev_session=t["session_id"])
+        b.store.update(self.key, session_id=None, handoff=path, prev_session=t["session_id"], handoff_at=time.time())
         log.info("topic %s: session %s handed off to %s", self.key, t["session_id"], path)
 
     # ---------- prompts ----------
@@ -1533,6 +1541,11 @@ class Worker:
                                          role) if x)
         if b.dl:  # step-up PreToolUse hook, merged with the topic's own settings
             settings = devicelock.hook_settings(settings)
+        if warm_resume(t, time.time(), b.handoff) and not self.silent and thread != GENERAL:
+            # the save turn re-warmed the old session's cache: resuming it is cheaper than a fresh start
+            log.info("topic %s: message within the warm window after a handoff: resuming %s",
+                     self.key, t["prev_session"])
+            t = b.store.update(self.key, session_id=t["prev_session"], handoff=None)
         note = not t["session_id"] and t.get("handoff") and not self.silent and thread != GENERAL
         if note:  # first run after a cache handoff: the fresh session starts from the saved doc
             batches[0].prompt = HANDOFF_NOTE.format(path=t["handoff"], sid=t.get("prev_session") or "?") + \

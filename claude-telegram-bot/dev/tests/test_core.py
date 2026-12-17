@@ -3763,7 +3763,7 @@ class CacheHandoff(Inject):
             self.assertEqual(len(FakeRun.runs), 1)
             w.close()
 
-    def test_save_is_silent_then_next_message_starts_fresh_from_the_doc(self):
+    def test_save_is_silent_and_a_message_while_still_warm_resumes_the_old_session(self):
         with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "STATE_DIR", Path(d)), \
                 mock.patch.object(runner, "Run", FakeRun), mock.patch.object(bridge.Worker, "rename"):
             FakeRun.runs = []
@@ -3777,7 +3777,7 @@ class CacheHandoff(Inject):
             self.assertEqual(r.lines, [bridge.SAVE_PROMPT])
             self.assertIn("s50", r.argv)  # the warm session is resumed for the save
             w = b.workers["50"]
-            w.put(self.msg(2, "and now?"))  # arrives during the save: waits for the fresh session
+            w.put(self.msg(2, "and now?"))  # arrives during the save: waits for it, not injected
             self.assertEqual(len(r.lines), 1)
             for e in (self.E("session", "m", "s50"), self.E("user", "u1"), self.E("turn"), self.E("text", "x"),
                       self.E("tool", "🔧 Bash", name="Bash"), self.E("result", f"Saved:\n{doc}", "s50", ctx=95000)):
@@ -3786,10 +3786,38 @@ class CacheHandoff(Inject):
             self.assertEqual([m for m, p in b.bot.calls if not m.startswith("get")], [])  # nothing showed in the topic
             r.ev.put(None)
             until(lambda: len(FakeRun.runs) == 2 and FakeRun.runs[1].lines)
-            t = b.store.topic(50)
-            self.assertEqual((t["session_id"], t["handoff"], t["prev_session"]), (None, str(doc), "s50"))
-            self.assertEqual(b.store.pending()["2"]["started"], True)
             r2 = FakeRun.runs[1]
+            self.assertIn("s50", r2.argv)  # the save just re-warmed s50's cache: resumed, not fresh
+            self.assertEqual(r2.lines, ["and now?"])
+            t = b.store.topic(50)
+            self.assertEqual((t["session_id"], t["handoff"]), ("s50", None))
+            r2.ev.put(None)
+            until(lambda: w.run is None)
+            w.close()
+
+    def test_warm_resume_only_inside_the_window(self):
+        import time
+        t = {"session_id": None, "handoff": "/d.md", "prev_session": "s1", "handoff_at": 1000.0}
+        opts = config.HANDOFF
+        self.assertTrue(bridge.warm_resume(t, 1000.0 + opts["until"] - 1, opts))
+        self.assertTrue(bridge.warm_resume(t, 1000.0 + 60, None))  # handoff switched off since: default window
+        self.assertFalse(bridge.warm_resume(t, 1000.0 + opts["until"], opts))
+        for k, v in (("session_id", "s2"), ("handoff", None), ("prev_session", None), ("handoff_at", None)):
+            self.assertFalse(bridge.warm_resume(dict(t, **{k: v}), 1060.0, opts), k)
+
+    def test_message_after_the_cache_expired_starts_fresh_from_the_doc(self):
+        import time
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "STATE_DIR", Path(d)), \
+                mock.patch.object(runner, "Run", FakeRun), mock.patch.object(bridge.Worker, "rename"):
+            FakeRun.runs = []
+            doc = Path(d) / "progress.md"
+            doc.write_text("# state")
+            b = self.bridge(d)
+            b.store.update(50, session_id=None, handoff=str(doc), prev_session="s50", handoff_at=time.time() - 7200)
+            w = b.worker(1, 50)
+            w.put(self.msg(2, "and now?"))
+            until(lambda: FakeRun.runs and FakeRun.runs[0].lines)
+            r2 = FakeRun.runs[0]
             self.assertNotIn("s50", r2.argv)  # fresh session, no --resume
             self.assertTrue(r2.lines[0].startswith(bridge.HANDOFF_NOTE.format(path=doc, sid="s50")))
             self.assertTrue(r2.lines[0].endswith("and now?"))
