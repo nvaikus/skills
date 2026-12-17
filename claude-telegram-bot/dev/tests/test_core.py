@@ -3822,3 +3822,24 @@ class CacheHandoff(Inject):
             b.sweep()  # this session never retries
             self.assertEqual(len(FakeRun.runs), 1)
             b.workers["50"].close()
+
+
+class DeferredRestartArgv(unittest.TestCase):
+    def test_owner_group_topic_key_parses_as_report(self):
+        """The waiter's --report value `-100…:390` looks like a flag: argparse refused it, so a restart asked
+        from an owner-group topic never happened."""
+        from src import main as m
+        argvs = []
+        env = {config.RUN_TOPIC_ENV: "390", config.RUN_CHAT_ENV: "-1003987725885"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(service, "_linux"), \
+                mock.patch.object(service.subprocess, "run", side_effect=lambda a, **k: argvs.append(a) or
+                                  mock.Mock(returncode=0)), mock.patch("sys.stderr"):
+            self.assertEqual(service.restart(dict(config.DEFAULTS, owner_id=1), 600), 0)
+        tail = argvs[0][argvs[0].index("restart"):]
+        self.assertIn("--report=-1003987725885:390", tail)
+        got = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "CONFIG_FILE", Path(d) / "none.json"), \
+                mock.patch.object(service, "restart", lambda cfg, wait, report=None: got.append(report) or 0):
+            self.assertEqual(m.main(tail), 0)
+        self.assertEqual(got, ["-1003987725885:390"])
+

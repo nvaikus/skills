@@ -276,7 +276,7 @@ def restart(cfg, wait: int, report=None):
         # Hand off to a detached waiter that restarts once this run has answered and the bot is idle,
         # then reports the outcome into the topic (the run that asked is gone by then).
         argv = [sys.executable, str(Path(__file__).resolve().parents[1] / "claude-tg.py"), "restart",
-                "--wait", str(max(wait, 3600)), "--report", topic]
+                "--wait", str(max(wait, 3600)), f"--report={topic}"]  # `=`: an owner-group key starts with `-`
         logf = config.STATE_DIR / "restart.log"
         # the waiter must leave the service cgroup: KillMode=control-group would kill it with the old bot
         keep = [f"--setenv={k}={v}" for k, v in os.environ.items() if k.startswith("CLAUDE_TG_") and k not in RUN_ENV]
