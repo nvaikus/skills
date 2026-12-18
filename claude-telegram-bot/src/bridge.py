@@ -62,18 +62,20 @@ HANDOFF_NOTE = ("[claude-tg: this topic's previous claude session was closed aft
                 "expired). Its state is in {path}: read it first and continue the work from it; don't ask the user "
                 "what you were doing. Only a detail the doc lacks: grep the previous session's transcript "
                 "({sid}.jsonl under ~/.claude/projects/), never read it whole.]\n\n")
+ORPHAN_NOTE = ("[claude-tg: the progress-doc save request above failed before you could answer it (an API error, "
+               "e.g. a usage limit); ignore it: this session goes on as usual.]\n\n")
 DOC_PATH = re.compile(r"(?:~|/)[^\s`'\"<>()\[\]]+\.md\b")
 
 
 def handoff_due(t: dict, now: float, opts) -> bool:
     """A topic (state.json entry) whose session should save to a progress doc now: handoff on, a session idle
     inside the window while its cache is still warm, a context big enough that re-reading the doc in a fresh
-    session is cheaper than re-caching it, and no failed save of this very session."""
+    session is cheaper than re-caching it, and no failed save in this idle period (a later answer retries)."""
     if not opts or not t.get("session_id") or not t.get("last_result"):
         return False
     idle = now - t["last_result"]
     return (opts["idle"] <= idle < opts["until"] and (t.get("ctx") or 0) >= opts["min_ctx"]
-            and t.get("handoff_failed") != t["session_id"])
+            and t.get("handoff_failed") != t["last_result"])
 
 
 def warm_resume(t: dict, now: float, opts) -> bool:
@@ -1352,12 +1354,15 @@ class Worker:
 
     def handed(self, ev):
         """The save turn's result: a named, existing doc -> the session is closed (the next message starts fresh
-        with the doc); else it stays as is (handoff_failed: no retry for this session)."""
+        with the doc); else it stays as is (handoff_failed: no retry until its next answer). An API error (e.g. a
+        usage limit) leaves the unanswered save prompt in the transcript: save_orphan notes it on the next run."""
         b, t = self.b, self.b.store.topic(self.key)
         path = None if ev.is_error else doc_path(ev.text)
         if not path:
-            log.warning("topic %s: handoff save named no doc (%s): session kept", self.key, ev.text.strip()[-200:])
-            return b.store.update(self.key, handoff_failed=t["session_id"])
+            log.warning("topic %s: handoff save %s (%s): session kept", self.key,
+                        "failed" if ev.is_error else "named no doc", ev.text.strip()[-200:])
+            return b.store.update(self.key, handoff_failed=t["last_result"],
+                                  **({"save_orphan": t["session_id"]} if ev.is_error else {}))
         b.store.update(self.key, session_id=None, handoff=path, prev_session=t["session_id"], handoff_at=time.time())
         log.info("topic %s: session %s handed off to %s", self.key, t["session_id"], path)
 
@@ -1546,6 +1551,9 @@ class Worker:
             log.info("topic %s: message within the warm window after a handoff: resuming %s",
                      self.key, t["prev_session"])
             t = b.store.update(self.key, session_id=t["prev_session"], handoff=None)
+        if t["session_id"] and t.get("save_orphan") == t["session_id"] and not self.silent:
+            batches[0].prompt = ORPHAN_NOTE + batches[0].prompt
+            t = b.store.update(self.key, save_orphan=None)
         note = not t["session_id"] and t.get("handoff") and not self.silent and thread != GENERAL
         if note:  # first run after a cache handoff: the fresh session starts from the saved doc
             batches[0].prompt = HANDOFF_NOTE.format(path=t["handoff"], sid=t.get("prev_session") or "?") + \
@@ -1630,8 +1638,11 @@ class Worker:
                             if bt:
                                 self.seen.append(bt)
                         answered, self.seen, self.idle = self.seen, [], True
-                    b.store.update(self.key, last_result=time.time(), ctx=ev.ctx or t.get("ctx") or 0,
-                                   **({"session_id": ev.session_id} if ev.session_id else {}))
+                    sid = {"session_id": ev.session_id} if ev.session_id else {}
+                    if self.silent:  # a save turn: last_result stays the user's, it keys handoff_failed
+                        b.store.update(self.key, **sid)
+                    else:
+                        b.store.update(self.key, last_result=time.time(), ctx=ev.ctx or t.get("ctx") or 0, **sid)
                     if note and not ev.is_error:
                         note = False
                         b.store.update(self.key, handoff=None)

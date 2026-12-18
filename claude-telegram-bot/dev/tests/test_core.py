@@ -3726,8 +3726,9 @@ class CacheHandoff(Inject):
         self.assertFalse(bridge.handoff_due(dict(t, last_result=now - 600), now, self.OPTS))   # recent
         self.assertFalse(bridge.handoff_due(dict(t, last_result=now - 4000), now, self.OPTS))  # cache gone already
         self.assertFalse(bridge.handoff_due(dict(t, session_id=None), now, self.OPTS))  # handed off / new
-        self.assertFalse(bridge.handoff_due(dict(t, handoff_failed="s"), now, self.OPTS))
-        self.assertTrue(bridge.handoff_due(dict(t, handoff_failed="old"), now, self.OPTS))
+        self.assertFalse(bridge.handoff_due(dict(t, handoff_failed=t["last_result"]), now, self.OPTS))
+        self.assertTrue(bridge.handoff_due(dict(t, handoff_failed=t["last_result"] - 60), now, self.OPTS))
+        self.assertTrue(bridge.handoff_due(dict(t, handoff_failed="s"), now, self.OPTS))  # old format: no block
         self.assertIsNone(config.handoff({"cache_handoff": {"enabled": False}}))
         self.assertEqual(config.handoff({"cache_handoff": {"min_ctx": 5}})["min_ctx"], 5)
 
@@ -3845,11 +3846,48 @@ class CacheHandoff(Inject):
             r.ev.put(None)
             until(lambda: not b.workers["50"].saving)
             t = b.store.topic(50)
-            self.assertEqual((t["session_id"], t["handoff_failed"], t.get("handoff")), ("s50", "s50", None))
-            self.idle(b)
-            b.sweep()  # this session never retries
+            self.assertEqual((t["session_id"], t["handoff_failed"], t.get("handoff"), t.get("save_orphan")),
+                             ("s50", t["last_result"], None, None))
+            b.sweep()  # no retry in the same idle period
             self.assertEqual(len(FakeRun.runs), 1)
+            self.idle(b, ago=3401)  # a later answer, idle again: retried
+            b.sweep()
+            until(lambda: len(FakeRun.runs) == 2 and FakeRun.runs[1].lines)
+            self.assertEqual(FakeRun.runs[1].lines, [bridge.SAVE_PROMPT])
+            FakeRun.runs[1].ev.put(None)
+            until(lambda: not b.workers["50"].saving)
             b.workers["50"].close()
+
+    def test_save_hit_by_an_api_error_keeps_the_session_and_notes_the_orphan_prompt(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "STATE_DIR", Path(d)), \
+                mock.patch.object(runner, "Run", FakeRun), mock.patch.object(bridge.Worker, "rename"):
+            FakeRun.runs = []
+            b = self.bridge(d)
+            self.idle(b)
+            last = b.store.topic(50)["last_result"]
+            b.sweep()
+            until(lambda: FakeRun.runs and FakeRun.runs[0].lines)
+            r = FakeRun.runs[0]
+            for e in (self.E("session", "m", "s50"), self.E("user", "u1"),
+                      self.E("result", "You've hit your session limit", "s50", is_error=True)):
+                r.ev.put(e)
+            until(lambda: not r.open)
+            r.ev.put(None)
+            w = b.workers["50"]
+            until(lambda: not w.saving)
+            t = b.store.topic(50)
+            self.assertEqual((t["session_id"], t["last_result"], t["handoff_failed"], t["save_orphan"]),
+                             ("s50", last, last, "s50"))
+            self.assertEqual([m for m, p in b.bot.calls if not m.startswith("get")], [])
+            w.put(self.msg(2, "hi"))
+            until(lambda: len(FakeRun.runs) == 2 and FakeRun.runs[1].lines)
+            r2 = FakeRun.runs[1]
+            self.assertIn("s50", r2.argv)
+            self.assertEqual(r2.lines, [bridge.ORPHAN_NOTE + "hi"])
+            self.assertIsNone(b.store.topic(50)["save_orphan"])
+            r2.ev.put(None)
+            until(lambda: w.run is None)
+            w.close()
 
 
 class DeferredRestartArgv(unittest.TestCase):
