@@ -6,7 +6,7 @@ Keep this file one screen. Entry `ebay.py` → `src/main.py:main`. Python 3.9+, 
 
 - stdlib only. Read-only on the eBay API: `core/http.request` refuses non-GET without `allow_mutate=True`; only `api/auth` (token POST) passes it. A test greps `src/commands` for `http.request|allow_mutate|urllib|print(`.
 - Account actions (cart, msg, login) only through `api/browser` + `api/js/*.js` (playwright-cli run-code). Never checkout, pay, bid, offer: a test greps `api/js` for those words. Every wait bounded (`browser.TIMEOUTS`); every action verifies its outcome on the page; failure returns a screenshot + ARIA dump. Not logged in → exit 5.
-- Browser actions run under `browser.hold` (session lock + `playwright-cli detach` in its `finally`: a daemon left attached lives on and grows, live 2026-12-17 2.5 GB); the working tab ends on `about:blank` unless a human acts on it. Never close Chrome.
+- Browser actions run under `browser.hold` (session lock + `playwright-cli detach` in its `finally`: a daemon left attached lives on and grows, seen at 2.5 GB); the working tab ends on `about:blank` unless a human acts on it. Never close Chrome.
 - A command never speaks HTTP and never prints: `api/` does the work, rows go to `ctx.write` / `ctx.text`.
 - stdout = data; stderr = `# ` notes and `ebay: <error>`. Exit 0 · 1 · 2 · 5 setup waits on the user · 130. Branch on `e.status` / `http.error_ids(e)`, never on message text.
 - Keys never in argv, config.json or output: env > macOS Keychain > `credentials.json` (600, warned), see `core/secrets.py`. `doctor` shows them masked.

@@ -27,7 +27,6 @@ Installs skilltap as a skill tracked from this repo (so it updates itself), adds
 
 ## Mechanics
 
-- Skill name = `name:` in `SKILL.md`, else the folder name; `--name` overrides.
 - Refresh = `git pull --rebase --autostash` per clone (never commits or pushes), then rebuilds only skills whose content changed. New copy is built outside `skills/` and swapped in by rename; a locked folder (Windows) keeps the old copy, swap retried next time.
 - Never mirrored: `.git`, `__pycache__`, `*.pyc`, `.DS_Store`.
 - Git calls time out (`SKILLTAP_GIT_TIMEOUT`, default 60 s; clone ×5) and never prompt.
@@ -41,7 +40,7 @@ Installs skilltap as a skill tracked from this repo (so it updates itself), adds
 { "skills": { "some-skill": { "repo": "https://github.com/owner/repo.git", "path": "skills/some-skill" } } }
 ```
 
-`skilltap apply list.json` installs what is missing (origin `list:<path>`), switches the source of its own skills when the list changes it, and removes what it installed and the list no longer names. `user` skills and untracked folders are never touched; a user skill with the same repo+path stays the user's. `skilltap hook` wires `<root>/baseline/skills.json` into the SessionStart hook when that file exists.
+`skilltap apply list.json` installs what is missing (origin `list:<path>`), switches the source of its own skills when the list changes it, and removes what it installed and the list no longer names. `skilltap hook` wires `<root>/baseline/skills.json` into the SessionStart hook when that file exists.
 
 ## Source remap (per host)
 
