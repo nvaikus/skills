@@ -140,7 +140,8 @@ def main(argv=None):
     s.add_argument("--keep", metavar="KEY",
                    help="one live status message (a board) per chat + KEY: edit it in place (prints edited / unchanged; "
                         "no new message, no sound), send a new one when none is stored or it was deleted "
-                        "(STATE_DIR/notify.json keep); text <= 4096 visible chars, one message; --button keeps its keyboard")
+                        "(STATE_DIR/notify.json keep); text <= 4096 visible chars (HTML tags/entities not counted), one "
+                        "message; --button keeps its keyboard on every edit")
     s.add_argument("--pin", action="store_true", help="with --keep: pin the message when it is (re)sent, silently; in a group the bot needs "
                         "can_pin_messages (Bot API cannot pin a topic in the topic list)")
     s.add_argument("--topic-icon", metavar="EMOJI",
@@ -162,9 +163,9 @@ def main(argv=None):
                         "getChatMember (cached a day), else a text_mention; private mode: the name (repeatable)")
     s.add_argument("--file", action="append", metavar="PATH",
                    help="send a file (repeatable; <= 50 MB): mp4/mov/m4v as streaming video, jpg/png/webp as photo, "
-                        "else as document. 2+ photos/videos = album(s) of <= 10, documents after; text = caption of "
-                        "the album when <= 1024 chars and no --button, else a message after it (that one carries "
-                        "the buttons: an album takes none)")
+                        "else as document. 2+ photos/videos = album(s) of <= 10, documents one by one after; text = "
+                        "caption of the album when <= 1024 chars and no --button, else a message after it (that one "
+                        "carries the buttons: an album takes none); message_ids and --replace cover every album item")
     s.add_argument("--button", action="append", metavar="TEXT=URL",
                    help="inline button row under the message (repeatable, one row each): TEXT=https://url, or "
                         "TEXT=cb:PREFIX:DATA = a callback button the bot answers by running config `callbacks` "
