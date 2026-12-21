@@ -67,6 +67,7 @@ class FakeGmail:
                  labels=("SENT",), to="anna@x.com"),
              msg("m3", "t3", "News <news@shop.com>", "Sale", 1_700_000_100_000,
                  htm="<html><style>p{}</style><p>Big <b>sale</b> <a href='https://shop.com/s'>here</a></p>"
+                     "<p><a href='https://shop.com/track/" + "x" * 150 + "'>View order</a></p>"
                      "<blockquote>earlier mail</blockquote></html>", labels=("INBOX", "UNREAD", "CATEGORY_PROMOTIONS", "L1"))]
         return {"messages": {x["id"]: x for x in m},
                 "labels": [{"id": "INBOX", "name": "INBOX", "type": "system"},
@@ -301,8 +302,19 @@ class TestSearchRead(Base):
         self.assertIn("Big sale [here](https://shop.com/s)", out)
         self.assertNotIn("p{}", out)
         self.assertNotIn("earlier mail", out)
+        self.assertIn("[1 long link hidden: --links lists every link]", out)
+        self.assertNotIn("shop.com/track", out)
         rc, out, _ = run("read", "m3", "-j")
         self.assertEqual(json.loads(out)["profile"], "t")
+        self.assertNotIn("links", json.loads(out)["messages"][0])
+
+    def test_read_links(self):
+        rc, out, err = run("read", "m3", "--links")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("links:\n- here → https://shop.com/s\n- View order → https://shop.com/track/xxx", out)
+        self.assertNotIn("long link hidden", out)
+        rc, out, _ = run("read", "m3", "--links", "-j")
+        self.assertEqual(json.loads(out)["messages"][0]["links"][0], {"text": "here", "url": "https://shop.com/s"})
 
     def test_read_locates_profile(self):
         self.two()

@@ -10,7 +10,7 @@ One profile = one Gmail account (`gmail profiles`). `search` and `draft list` co
 ```
 gmail profiles                                       # accounts here (start here); none -> onboard
 gmail search 'from:anna is:unread newer_than:7d'     # Gmail query syntax; --limit 20, --threads
-gmail read ID                                        # whole thread, compact; --message, --full
+gmail read ID                                        # whole thread, compact; --message, --full, --links (every href: buttons, long URLs)
 gmail attachment get ID 1 -o ~/Downloads/            # numbers from `read`
 gmail archive ID... | -q QUERY                       # also mark-read, star, trash, un-*; --threads, --dry-run
 gmail modify -q 'from:billing@x.com' --add Finance --remove INBOX

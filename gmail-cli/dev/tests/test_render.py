@@ -50,6 +50,13 @@ class TestHtml(unittest.TestCase):
         self.assertIn("one", t)
         self.assertNotIn("old", render.strip(t)[0])
 
+    def test_html_links_keeps_long_buttons_dedupes_skips_mailto(self):
+        long = "https://cuf-privacy.my.onetrust.com/privacyaccess/" + "x" * 200
+        h = (f"<style>a{{}}</style><a href='{long}'><img alt='Access your request'></a>"
+             f"<p><a href='{long}'>again</a> <a href='mailto:a@x.com'>mail</a> <a href='#top'>top</a>"
+             "<a href='https://x.com/?a=1&amp;b=2'> Site  </a></p>")
+        self.assertEqual(render.html_links(h), [("Access your request", long), ("Site", "https://x.com/?a=1&b=2")])
+
     def test_long_tracking_url_dropped(self):
         t = render.html_to_text(f"<a href='https://t.co/{'x' * 300}'>Click</a>")
         self.assertEqual(t, "Click")

@@ -190,6 +190,56 @@ class _Text(HTMLParser):
         self._emit(text)
 
 
+class _Links(HTMLParser):
+    """Every <a href> outside style/script -> [(text, href)]; image-only anchors take the img alt."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.found, self.href, self.text, self.drop = [], None, [], 0
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in DROP:
+            self.drop += 1
+        elif tag == "a" and a.get("href") and not self.drop:
+            self.href, self.text = a["href"].strip(), []
+        elif tag == "img" and self.href is not None and a.get("alt"):
+            self.text.append(f" {a['alt']} ")
+
+    def handle_endtag(self, tag):
+        if tag in DROP and self.drop:
+            self.drop -= 1
+        elif tag == "a" and self.href is not None:
+            self.found.append((" ".join("".join(self.text).split()), self.href))
+            self.href = None
+
+    def handle_data(self, data):
+        if self.href is not None and not self.drop:
+            self.text.append(data)
+
+
+_NOT_A_LINK = re.compile(r"^(mailto:|tel:|sms:|javascript:|#|$)", re.I)
+
+
+def html_links(src):
+    """-> [(text, url)] of an HTML body, deduped by url, mailto/tel/anchors skipped."""
+    p = _Links()
+    p.feed(src)
+    p.close()
+    out, seen = [], {}
+    for text, href in p.found:
+        if _NOT_A_LINK.match(href):
+            continue
+        text = text if len(text) <= 80 else text[:77].rstrip() + "..."
+        if href in seen:
+            if text and not out[seen[href]][0]:
+                out[seen[href]] = (text, href)
+            continue
+        seen[href] = len(out)
+        out.append((text, href))
+    return out
+
+
 def html_to_text(src, keep_quotes=False):
     p = _Text(keep_quotes)
     p.feed(src)
@@ -285,11 +335,22 @@ def strip(text, subject=""):
 _HTML_SOURCE = re.compile(r"\A\s*(?:<!doctype\s+html|<html[\s>]|<head[\s>]|<body[\s>]|<!--\[if\b)", re.I)
 
 
-def body_text(payload, full=False, subject=""):
-    """-> (text, stripped?) of one message."""
+def _sources(payload):
+    """-> (plain, html) with a text/plain part that is really HTML source moved to html."""
     plain, htm = bodies(payload)
     if plain and _HTML_SOURCE.match(plain):
         htm, plain = htm or plain, None
+    return plain, htm
+
+
+def links(payload):
+    """-> [(text, url)] of every anchor in the message's HTML part ([] for plain-only mail)."""
+    return html_links(_sources(payload)[1] or "")
+
+
+def body_text(payload, full=False, subject=""):
+    """-> (text, stripped?) of one message."""
+    plain, htm = _sources(payload)
     if plain and plain.strip():
         text = plain
     elif htm:
@@ -312,7 +373,7 @@ def size(n):
         n /= 1024
 
 
-def message_md(msg, names, idx=None, full=False, max_chars=6000, me=None):
+def message_md(msg, names, idx=None, full=False, max_chars=6000, me=None, show_links=False):
     """One message as a markdown section."""
     h = mail.headers(msg.get("payload"))
     head = f"## {idx}. " if idx else "## "
@@ -341,10 +402,18 @@ def message_md(msg, names, idx=None, full=False, max_chars=6000, me=None):
         lines += [f"- {a['n']}. {a['name']} · {size(a['size'])} · {a['type']}" for a in shown]
         if inline:
             lines.append(f"- (+{inline} inline image{'s' if inline > 1 else ''})")
+    plain, htm = _sources(msg.get("payload"))
+    found = html_links(htm) if htm else []
+    if show_links and found:
+        lines += ["", "links:"] + [f"- {t or '(no text)'} → {u}" for t, u in found]
+    elif found and not (plain and plain.strip()):
+        hidden = sum(len(u) > 120 for _, u in found)
+        if hidden:
+            lines.append(f"[{hidden} long link{'s' if hidden > 1 else ''} hidden: --links lists every link]")
     return "\n".join(lines)
 
 
-def thread_md(thread, names, prof, full=False, max_chars=6000, only=None):
+def thread_md(thread, names, prof, full=False, max_chars=6000, only=None, show_links=False):
     msgs = thread.get("messages", [])
     if only:
         msgs = [m for m in msgs if m["id"] == only]
@@ -355,5 +424,5 @@ def thread_md(thread, names, prof, full=False, max_chars=6000, only=None):
            f"{'s' if len(thread.get('messages', [])) != 1 else ''} · labels: "
            + ",".join(mail.show_label(x, names) for x in labs)]
     for i, m in enumerate(msgs, 1):
-        out += ["", message_md(m, names, None if only else i, full, max_chars)]
+        out += ["", message_md(m, names, None if only else i, full, max_chars, show_links=show_links)]
     return "\n".join(out) + "\n"
