@@ -77,7 +77,8 @@ export function TaskPage(p: TaskPageProps) {
     void fn().catch((e) => toast("error", fail, errorText(e)));
 
   const notifyChannels = p.app?.notifyChannels ?? [];
-  const notifyWhen = t.notify === "off" ? "off" : t.notify === "on" ? "after every run" : "on failure";
+  const streak = t.notifyAfter > 1 ? ` (${t.notifyAfter} in a row)` : "";
+  const notifyWhen = t.notify === "off" ? "off" : t.notify === "on" ? `after every run${streak}` : `on failure${streak}`;
   const unset = t.notify !== "off" && notifyChannels.length === 0;
   const notifyTo = t.notify === "off" ? "" : unset ? "not set up" : notifyChannels.join(", ");
   const notifyFile = p.app ? `${p.app.dataDir}/notify.yaml` : "notify.yaml";
@@ -188,6 +189,11 @@ export function TaskPage(p: TaskPageProps) {
                 value={t.notify}
                 onChange={(n) => act(() => setNotify(t.name, n), "Couldn't change notifications")()}
               />
+              {t.notify !== "off" && (
+                <button type="button" onClick={() => p.onEdit(t, "notify_after")} className="text-left text-caption text-fg-3 hover:text-fg-1">
+                  Failures: one notice at {t.notifyAfter} in a row, one when it recovers. Change…
+                </button>
+              )}
               {notifyChannels.length ? (
                 <span className="text-caption text-fg-3">Sent to {notifyChannels.join(", ")}.</span>
               ) : (

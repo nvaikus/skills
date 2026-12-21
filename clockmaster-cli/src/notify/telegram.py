@@ -16,7 +16,6 @@ from pathlib import Path
 
 import identity
 import notify
-import store
 
 KEYS = {"telegram", "telegram_topic", "claude_tg"}
 OUTPUT_CHARS = 1500  # one Telegram message holds 4096; the run's log stays in the UI
@@ -32,9 +31,9 @@ def settings(cfg=None):
 
 
 def text(msg):
-    head = f"<b>{html.escape(msg.title)}</b> — {notify.LABELS.get(msg.status, msg.status)} in {store.fmt_dur(msg.duration)}"
+    head = f"<b>{html.escape(msg.title)}</b> — {html.escape(msg.body)}"
     out = ""
-    if msg.log_path:
+    if msg.log_path and msg.with_output:
         try:
             out = Path(msg.log_path).read_text(encoding="utf-8", errors="replace").strip("\n")
         except OSError:

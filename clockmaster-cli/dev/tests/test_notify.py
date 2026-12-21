@@ -6,6 +6,7 @@ from unittest import mock
 import base
 import identity
 import notify
+import store
 import taskdef
 from notify import desktop_linux, desktop_mac, desktop_win, teams, telegram
 
@@ -123,6 +124,121 @@ class Telegram(base.Case):
             telegram.send(msg())
         self.assertEqual(run.call_args_list[0].args[0][-2:], ["--topic", "finance"])
         self.assertEqual(run.call_args_list[1].args[0][-2:], ["--topic", "system"])
+
+
+class Streak(base.Case):
+    """notify_after: one notice when a failure streak reaches it, one on recovery."""
+
+    def setUp(self):
+        super().setUp()
+        self.sent, self.n = [], 0
+
+    def task(self, extra="", name="job"):
+        self.write_task(name, f'schedule: "*/5 * * * *"\ncommand: x\n{extra}')
+        return taskdef.load(name)
+
+    def finish(self, task, status):
+        """One finished run on disk, then dispatch; returns the bodies sent to the desktop channel."""
+        self.n += 1
+        rid = f"20261221-12{self.n:02d}00-1"
+        rdir = store.run_dir(task.name, rid)
+        rdir.mkdir(parents=True)
+        (rdir / "output.log").write_text("boom\n", encoding="utf-8")
+        meta = {"task": task.name, "runId": rid, "trigger": "schedule", "status": status,
+                "start": f"2026-12-21T12:{self.n:02d}:00+00:00", "durationSec": 1.0,
+                "exitCode": 0 if status == "success" else 1}
+        store.write(rdir, meta)
+        store.prune(task.name, task.keep)  # as the runner does, before it notifies
+        before = len(self.sent)
+        rec = mock.Mock(send=lambda m: self.sent.append(m))
+        with mock.patch.object(notify, "channel", side_effect=lambda n: rec if n == "desktop" else mock.Mock()):
+            notify.dispatch(task, meta, rdir / "output.log")
+        return [m.body for m in self.sent[before:]]
+
+    def test_default_1_notifies_first_failure_once(self):
+        t = self.task()
+        self.assertEqual(t.notify_after, 1)
+        self.assertEqual(self.finish(t, "failed"), ["❌ failed in 1.0s"])
+        self.assertEqual(self.finish(t, "timeout"), [])
+        self.assertEqual(self.finish(t, "failed"), [])
+        self.assertEqual(len(self.finish(t, "success")), 1)
+
+    def test_below_threshold_is_silent(self):
+        t = self.task("notify_after: 3\n")
+        self.assertEqual(self.finish(t, "failed") + self.finish(t, "failed"), [])
+
+    def test_threshold_notifies_once_then_silent(self):
+        t = self.task("notify_after: 3\n")
+        out = [self.finish(t, s) for s in ("failed", "failed", "timeout", "failed", "skipped", "failed")]
+        self.assertEqual(out, [[], [], ["⏱️ timeout in 1.0s"], [], [], []])
+        notified = [m.get("notified") for m in store.recent("job")]
+        self.assertEqual(notified, [None, None, None, True, None, None])  # newest first: the 3rd run
+
+    def test_success_after_notified_streak_recovers_once(self):
+        t = self.task("notify_after: 3\n")
+        for _ in range(4):
+            self.finish(t, "failed")
+        out = self.finish(t, "success")
+        self.assertEqual(len(out), 1)
+        self.assertRegex(out[0], r"^✅ recovered after 4 failed runs \(since (2026-12-21 )?\d\d:\d\d\)$")
+        self.assertFalse(self.sent[-1].with_output)
+        self.assertEqual(self.finish(t, "success"), [])               # no streak any more
+        self.assertEqual(self.finish(t, "failed"), [])                # a new streak counts from 1
+        self.assertEqual(self.finish(t, "failed"), [])
+        self.assertEqual(self.finish(t, "failed"), ["❌ failed in 1.0s"])
+
+    def test_success_after_silent_streak_is_silent(self):
+        t = self.task("notify_after: 3\n")
+        self.assertEqual([self.finish(t, s) for s in ("failed", "failed", "success", "success")], [[], [], [], []])
+
+    def test_streak_ignores_stopped_and_counts_killed(self):
+        t = self.task("notify_after: 3\n")
+        out = [self.finish(t, s) for s in ("failed", "stopped", "killed", "failed")]
+        self.assertEqual([out[0], out[2], out[3]], [[], [], ["❌ failed in 1.0s"]])  # stopped: gate unchanged
+
+    def test_notify_on_recovery_replaces_success_message(self):
+        t = self.task("notify: on\nnotify_after: 2\n")
+        out = [self.finish(t, s) for s in ("success", "failed", "failed", "failed", "success", "success")]
+        self.assertEqual(out[0], ["✅ success in 1.0s"])
+        self.assertEqual(out[1:4], [[], ["❌ failed in 1.0s"], []])
+        self.assertTrue(out[4][0].startswith("✅ recovered after 3 failed runs"))
+        self.assertTrue(self.sent[-2].with_output)                     # stands in for the success message
+        self.assertEqual(out[5], ["✅ success in 1.0s"])
+
+    def test_off_stays_silent_and_unmarked(self):
+        t = self.task("notify: off\nnotify_after: 2\n")
+        self.assertEqual([self.finish(t, s) for s in ("failed", "failed", "success")], [[], [], []])
+        self.assertFalse(any(m.get("notified") for m in store.recent("job")))
+
+    def test_recovery_when_history_pruned_past_the_notice(self):
+        t = self.task("notify_after: 2\nkeep: 3\n")
+        self.assertEqual([len(self.finish(t, "failed")) for _ in range(5)], [0, 1, 0, 0, 0])
+        self.assertFalse(any(m.get("notified") for m in store.recent("job")))  # pruned with the oldest runs
+        self.assertRegex(self.finish(t, "success")[0], r"^✅ recovered after 2\+ failed runs \(since .* or earlier\)$")
+
+    def test_channels_render_recovery_short(self):
+        t = self.task("notify_after: 1\ntelegram_topic: ops\n")
+        self.finish(t, "failed")
+        self.finish(t, "success")
+        rec = self.sent[-1]
+        tg = telegram.text(rec)
+        self.assertTrue(tg.startswith("<b>job</b> — ✅ recovered after 1 failed run (since"))
+        self.assertNotIn("<pre>", tg)
+        self.assertIn("exit 0", tg)
+        self.assertTrue(teams.subject(rec).startswith("job — ✅ recovered"))
+        self.assertNotIn("codeblock", teams.body(rec))
+        fail = self.sent[0]
+        self.assertIn("<pre>boom</pre>", telegram.text(fail))         # failures keep output first
+        self.assertEqual(telegram.text(fail).split("\n")[0], "<b>job</b> — ❌ failed in 1.0s")
+
+    def test_runner_marks_the_notified_run(self):
+        import runner
+        self.write_task("real", 'schedule: "0 9 * * *"\ncommand: echo boom; exit 3\n')
+        rec = mock.Mock()
+        with mock.patch.object(notify, "channel", side_effect=lambda n: rec if n == "desktop" else mock.Mock()):
+            runner.exec_task("real")
+        self.assertEqual(rec.send.call_count, 1)
+        self.assertTrue(store.recent("real", 1)[0]["notified"])
 
 
 if __name__ == "__main__":

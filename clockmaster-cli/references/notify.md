@@ -1,7 +1,8 @@
 # Notifications
 
-- Gate per task, `notify:`: `failure` (default: failed/timeout/killed), `on` (every run), `off`. Applied once for every channel. Best effort: never changes a run's status; silent failures leave a line in `<data>/notify.log` (trimmed past 256 KB).
-- Message: title = task, body = `✅ success in 1m 04s` (❌ failed, ⏱️ timeout, 💀 killed, ⏹️ stopped).
+- Gate per task, `notify:`: `failure` (default: failed/timeout/killed/skipped), `on` (every run), `off`. Applied once for every channel.
+- `notify_after: N` (default 1, ≤ `keep`): a failure streak (failed/timeout/killed/skipped in a row in run history; stopped runs don't count or break it) notifies once, when it reaches N; later failures stay silent. The first success after a streak that notified sends `✅ recovered after N failed runs (since 14:05)`, no output (under `on` it replaces that run's success message). Streaks that never notified recover silently. Outage-prone `*/5` jobs: 2-3. Best effort: never changes a run's status; silent failures leave a line in `<data>/notify.log` (trimmed past 256 KB).
+- Message: title = task, body = `✅ success in 1m 04s` (❌ failed, ⏱️ timeout, 💀 killed, ⏹️ stopped). The run that notified gets `notified: true` in its meta.json.
 
 ## Desktop
 

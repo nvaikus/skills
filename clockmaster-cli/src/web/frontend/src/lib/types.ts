@@ -44,6 +44,8 @@ export interface Task {
   description: string;
   enabled: boolean;
   notify: Notify;
+  /** failures in a row before the one failure notice of a streak (default 1) */
+  notifyAfter: number;
   sound: string;
   schedule: string;
   scheduleText?: string;
@@ -114,6 +116,7 @@ export interface EditForm {
   group: string;
   parallel: string;
   queue: string;
+  notify_after: string;
 }
 
 export interface ResumeResult {

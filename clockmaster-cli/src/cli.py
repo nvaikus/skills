@@ -22,11 +22,14 @@ usage: {APP} <command> [args]
                                 state, next run, last run
   add <name> --schedule '<cron>' --command '<shell>'
         [--workdir DIR] [--timeout 30m|2h|none] [--keep N|unlimited]
-        [--description TEXT] [--notify off|on|failure] [--sound off|NAME]
-        [--group NAME] [--parallel N] [--queue N] [--catchup true|false]
-        [--telegram_topic KEY] [--disabled] [--force]
+        [--description TEXT] [--notify off|on|failure] [--notify_after N]
+        [--sound off|NAME] [--group NAME] [--parallel N] [--queue N]
+        [--catchup true|false] [--telegram_topic KEY] [--disabled] [--force]
                                 notify: banner when a run ends — failure (default)
                                 = failed/timeout/killed only, on = every run
+                                notify_after: failures in a row before the one
+                                notice of a streak (default 1); the first success
+                                after it says "recovered"
                                 sound: macOS sound name (default Blow) or off
                                 keep: how many past runs stay on disk (default 250)
                                 group: folds tasks under one header in the UI
@@ -157,7 +160,7 @@ def _runs_at_once(t):
 
 
 FLAG_KEYS = ("schedule", "command", "workdir", "timeout", "keep", "description",
-             "notify", "sound", "group", "parallel", "queue", "catchup", "telegram_topic")
+             "notify", "notify_after", "sound", "group", "parallel", "queue", "catchup", "telegram_topic")
 
 
 def cmd_add(args):
@@ -228,7 +231,10 @@ def cmd_show(args):
         ("queue", f"up to {t.queue} waiting" + (f" ({queued} queued now)" if queued else "")
          if t.queue else "none (a run that finds no free slot is skipped)"),
         ("catchup", "yes (a missed start runs late)" if t.catchup else "no (a missed start is dropped)"),
-        ("notify", t.notify), ("sound", t.sound),
+        ("notify", t.notify),
+        ("notify_after", f"{t.notify_after} failed run{'' if t.notify_after == 1 else 's'} in a row "
+                         "(one notice per streak, then one on recovery)"),
+        ("sound", t.sound),
         *([("group", t.group)] if t.group else []),
         *([("telegram_topic", t.telegram_topic)] if t.telegram_topic else []),
         *([("description", t.description)] if t.description else []),

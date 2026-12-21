@@ -17,7 +17,6 @@ from xml.sax.saxutils import escape
 
 import identity
 import notify
-import store
 
 KEYS = {"teams", "teams_team", "teams_channel", "m365_cli"}
 OUTPUT_CHARS = 20_000  # Graph rejects a body much past ~28 KB
@@ -37,10 +36,15 @@ def settings(cfg=None):
 
 
 def subject(msg):
-    return f"{msg.title} — {notify.LABELS.get(msg.status, msg.status)} in {store.fmt_dur(msg.duration)}"
+    return f"{msg.title} — {msg.body}"
 
 
 def body(msg):
+    m = msg.meta
+    tail = (f"<small><i>exit {m.get('exitCode')} · trigger {escape(str(m.get('trigger', '?')))}"
+            f" · run {escape(str(m.get('runId', '?')))}</i></small>")
+    if not msg.with_output:  # the short recovery notice
+        return tail
     text = ""
     if msg.log_path:
         try:
@@ -54,10 +58,7 @@ def body(msg):
             + "</code></codeblock>"
     else:
         out = "(no output)"
-    m = msg.meta
-    tail = (f"exit {m.get('exitCode')} · trigger {escape(str(m.get('trigger', '?')))}"
-            f" · run {escape(str(m.get('runId', '?')))}")
-    return f"{out}<br><small><i>{tail}</i></small>"
+    return f"{out}<br>{tail}"
 
 
 def argv(cfg, msg):

@@ -22,6 +22,7 @@ export function formOf(t: Task): EditForm {
     group: t.group,
     parallel: String(t.parallel ?? 1),
     queue: String(t.queue ?? 20),
+    notify_after: String(t.notifyAfter ?? 1),
   };
 }
 
@@ -44,5 +45,6 @@ export function formProblems(f: EditForm): Partial<Record<keyof EditForm, string
   if (/[\r\n]/.test(f.command)) p.command = "One line only.";
   if (f.parallel.trim() && !/^[1-9]\d*$/.test(f.parallel.trim())) p.parallel = "A whole number, 1 or more.";
   if (f.queue.trim() && !/^\d+$/.test(f.queue.trim())) p.queue = "A whole number, 0 or more.";
+  if (f.notify_after.trim() && !/^[1-9]\d*$/.test(f.notify_after.trim())) p.notify_after = "A whole number, 1 or more.";
   return p;
 }

@@ -14,10 +14,12 @@ from errors import NotFound, ValidationError
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 KEYS = ("schedule", "command", "workdir", "timeout", "keep", "enabled",
-        "description", "notify", "sound", "group", "parallel", "queue", "catchup", "telegram_topic")
+        "description", "notify", "notify_after", "sound", "group", "parallel", "queue", "catchup",
+        "telegram_topic")
 REQUIRED = ("schedule", "command")
 NOTIFY_VALUES = ("off", "on", "failure")
 DEFAULT_NOTIFY = "failure"
+DEFAULT_NOTIFY_AFTER = 1  # failures in a row before the one failure notification of a streak
 # macOS system sound names (files in /System/Library/Sounds, so case-sensitive).
 SOUNDS = ("Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero",
           "Morse", "Ping", "Pop", "Purr", "Sosumi", "Submarine", "Tink")
@@ -134,6 +136,7 @@ class Task:
         self.enabled = parse_bool(raw.get("enabled", "true"), "enabled")
         self.description = raw.get("description", "")
         self.notify = parse_notify(raw.get("notify", DEFAULT_NOTIFY))
+        self.notify_after = parse_count(raw.get("notify_after", str(DEFAULT_NOTIFY_AFTER)), "notify_after", 1)
         self.sound = parse_sound(raw.get("sound", DEFAULT_SOUND))
         self.group = raw.get("group", "")
         self.parallel = parse_count(raw.get("parallel", str(DEFAULT_PARALLEL)), "parallel", 1)
@@ -142,6 +145,9 @@ class Task:
         self.telegram_topic = raw.get("telegram_topic", "")  # overrides notify.yaml telegram_topic
         if self.group:
             check_name(self.group, "group")
+        if self.keep is not None and self.notify_after > self.keep:
+            raise ValidationError(f"notify_after ({self.notify_after}) is more than keep ({self.keep}): "
+                                  "the kept history could never hold that many failures in a row")
 
 
 def from_text(name, text, fname=None):
@@ -257,8 +263,8 @@ def new_text(opts):
     """File body for `add`: schedule always quoted (a `*` first is fine in yaml
     proper but reads better quoted), other keys only when given."""
     lines = [f'schedule: "{opts["schedule"]}"', f"command: {quote(opts['command'])}"]
-    for key in ("workdir", "timeout", "keep", "description", "notify", "sound", "group", "parallel", "queue",
-                "catchup", "telegram_topic"):
+    for key in ("workdir", "timeout", "keep", "description", "notify", "notify_after", "sound", "group", "parallel",
+                "queue", "catchup", "telegram_topic"):
         if opts.get(key) is not None:
             lines.append(f"{key}: {quote(opts[key])}")
     if opts.get("disabled"):

@@ -35,6 +35,15 @@ class Parse(base.Case):
         with self.assertRaises(ValidationError):
             taskdef.from_text("a", 'command: x\n')
 
+    def test_notify_after(self):
+        base_text = 'schedule: "* * * * *"\ncommand: x\n'
+        self.assertEqual(taskdef.from_text("a", base_text).notify_after, 1)
+        self.assertEqual(taskdef.from_text("a", base_text + "notify_after: 3\n").notify_after, 3)
+        for bad in ("notify_after: 0", "notify_after: x", "notify_after: 5\nkeep: 4"):
+            with self.assertRaises(ValidationError, msg=bad):
+                taskdef.from_text("a", f"{base_text}{bad}\n")
+        self.assertIn("notify_after: 2\n", taskdef.new_text({"schedule": "* * * * *", "command": "x", "notify_after": "2"}))
+
     def test_load_all_and_find(self):
         self.write_task("b", 'schedule: "0 9 * * *"\ncommand: x\n')
         self.write_task("a", 'schedule: "0 9 * * *"\ncommand: x\n')

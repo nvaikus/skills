@@ -75,7 +75,7 @@ def task_json(task, state, recent_n=20):
     recent = store.recent(task.name, recent_n)
     return {
         "name": task.name, "group": task.group, "description": task.description,
-        "enabled": task.enabled, "notify": task.notify, "sound": task.sound,
+        "enabled": task.enabled, "notify": task.notify, "notifyAfter": task.notify_after, "sound": task.sound,
         "schedule": task.schedule, "scheduleText": cron.describe(task.cron),
         "command": task.command, "workdir": str(task.workdir),
         "timeoutSec": task.timeout, "keep": task.keep,
@@ -128,7 +128,8 @@ def set_keys(name, edits):
     return taskdef.load(name)
 
 
-EDITABLE = ("schedule", "command", "workdir", "timeout", "keep", "description", "group", "parallel", "queue")
+EDITABLE = ("schedule", "command", "workdir", "timeout", "keep", "description", "group", "parallel", "queue",
+            "notify_after")
 
 
 def edit(name, body):

@@ -27,8 +27,8 @@ src/backends/           one module per OS scheduler, same interface (see below)
   systemd.py            Linux systemd --user timers
   schtasks.py           Windows Task Scheduler
   null.py               CLOCKMASTER_SCHEDULER=null (tests, demo): JSON registry in the data dir, touches no OS scheduler
-src/notify/             pluggable channels; gate (notify: off|on|failure) applied once
-  __init__.py           dispatch(task, run) -> every enabled channel, best effort
+src/notify/             pluggable channels; gate (notify: off|on|failure + notify_after streaks) applied once
+  __init__.py           gate() + streak() from run history; dispatch(task, run) -> every enabled channel, best effort
   desktop_mac.py        notifier.app bundle (see old traps below)
   desktop_linux.py      notify-send when a desktop session exists; else no-op + note
   desktop_win.py        WinRT toast via PowerShell
@@ -77,7 +77,7 @@ Choice: `CLOCKMASTER_SCHEDULER` env (`null`, `systemd`, …) else by `sys.platfo
 
 - `GET /api/app` → `{app, platform: "linux"|"darwin"|"win32", backend: "systemd"|"launchd"|"schtasks", dataDir, notes: string[], sounds: string[], canOpenTerminal: bool, notifyChannels: string[]}` (notifyChannels = plain names a finished run reaches now: "Desktop", "Teams", "Telegram")
 - `GET /api/drift` → `{drift: number}` — tasks the scheduler disagrees with + scheduler entries with no task (header "out of sync").
-- `GET /api/tasks` → `Task[]`: `{name, group ("" = none), description, enabled, notify: "off"|"on"|"failure", sound, schedule, scheduleText (plain words, e.g. "every weekday at 9:00"), command, workdir, timeoutSec: number|null, keep: number|null (resolved; null = unlimited), parallel: number (≥1), queue: number (≥0), queued: number (waiting now), state: "ok"|"off"|"missing"|"stale"|"unloaded", drift: bool, nextRun: iso|null, lastRun: Run|null, lastRuns: [{runId, status, start, durationSec, trigger, queuedAt?, reason?}] (newest first, max 20; the task row's run strip), avgDurationSec: number|null (mean of the succeeded/failed among the last 20)}`
+- `GET /api/tasks` → `Task[]`: `{name, group ("" = none), description, enabled, notify: "off"|"on"|"failure", notifyAfter: number (≥1), sound, schedule, scheduleText (plain words, e.g. "every weekday at 9:00"), command, workdir, timeoutSec: number|null, keep: number|null (resolved; null = unlimited), parallel: number (≥1), queue: number (≥0), queued: number (waiting now), state: "ok"|"off"|"missing"|"stale"|"unloaded", drift: bool, nextRun: iso|null, lastRun: Run|null, lastRuns: [{runId, status, start, durationSec, trigger, queuedAt?, reason?}] (newest first, max 20; the task row's run strip), avgDurationSec: number|null (mean of the succeeded/failed among the last 20)}`
 - `GET /api/tasks/:name` → Task + `{yaml, spentUsd: number|null}`
 - `GET /api/schedule?cron=` → `{cron (whitespace-normalized), text, next: iso[] (up to 3)}`; 400 on a bad cron. Editor's live preview — the one cron parser stays in python.
 - `GET /api/tasks/:name/runs?n=50` → `Run[]`: `{task, runId, trigger: "manual"|"schedule", command, workdir?, sessionId?, start, end?, status: "queued"|"running"|"success"|"failed"|"timeout"|"killed"|"stopped"|"skipped", exitCode: number|null, durationSec: number|null, hasSession: bool, costUsd: number|null, queuedAt?: iso (arrived with no free slot; start = actual start), reason?: string (skipped: "queue full (N waiting)")}` — queued: start = queuedAt, no end; never started (skipped / removed from the queue) = start = end, durationSec 0
@@ -85,7 +85,7 @@ Choice: `CLOCKMASTER_SCHEDULER` env (`null`, `systemd`, …) else by `sys.platfo
 - `GET /api/runs/search?q=&limit=20` → `[{task, runId, status, start, durationSec}]`: runs whose run id contains q (case-insensitive), newest first, max limit (1–200); only tasks that still have a task file; lists run dirs, reads hits' meta.json only, never logs. Blank q → `[]`.
 - `GET /api/timeline?from=iso&to=iso` → `[{task, group, enabled, runs: [{runId, start, end|null, durationSec, status, trigger, exitCode, queuedAt?, reason?}], planned: iso[], plannedTruncated: bool, plannedEvery: number, avgDurationSec: number|null}]` (window clamped to 92 days; over 1000 starts/task the server sends every `plannedEvery`-th across the whole window, never just the first 1000)
 - `GET /api/notify-click` → `{}` or `{task, runId}` (consumed once, TTL 120 s)
-- `POST /api/tasks/:name` body = changed keys of `name, schedule, command, workdir, timeout, keep, description, group, parallel, queue` (blank optional = drop key → default) → `{ok, name, syncOutput}`; 400 validation text, 409 rename collision
+- `POST /api/tasks/:name` body = changed keys of `name, schedule, command, workdir, timeout, keep, description, group, parallel, queue, notify_after` (blank optional = drop key → default) → `{ok, name, syncOutput}`; 400 validation text, 409 rename collision
 - `DELETE /api/tasks/:name[?purge-runs=1]` → `{ok, deleted, purgedRuns, syncOutput}`
 - `POST /api/tasks/:name/run` → 202 `{started}` (run appears on disk ~0.5 s later; poll)
 - `POST /api/tasks/:name/enabled {enabled}` → `{ok, enabled, syncOutput}`

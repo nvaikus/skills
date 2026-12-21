@@ -12,6 +12,7 @@ function makeTasks() {
     description: "",
     enabled: true,
     notify: "failure",
+    notifyAfter: 1,
     sound: "Blow",
     workdir: "~",
     timeoutSec: 7200,

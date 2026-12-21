@@ -87,6 +87,9 @@ export function EditDialog({ task, focus = "name", onClose, onSaved }: { task: T
           <TextField label="Runs at once" value={f.parallel} onChange={set("parallel")} error={show("parallel")} placeholder="1" hint="Runs of this task at the same time. Blank = 1." autoFocus={focus === "parallel"} />
           <TextField label="Queue size" value={f.queue} onChange={set("queue")} error={show("queue")} placeholder="20" hint="Runs that may wait; one more is skipped. Blank = 20." autoFocus={focus === "queue"} />
         </div>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <TextField label="Notify after" value={f.notify_after} onChange={set("notify_after")} error={show("notify_after")} placeholder="1" hint="Failures in a row before one notice; the first success after it says recovered. Blank = 1." autoFocus={focus === "notify_after"} />
+        </div>
         {err && <ErrorText>{err}</ErrorText>}
         <button type="submit" hidden />
       </form>

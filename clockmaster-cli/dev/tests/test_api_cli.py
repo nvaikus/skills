@@ -18,7 +18,9 @@ from http.server import ThreadingHTTPServer
 import base
 import cli
 import identity
+import ops
 import store
+import taskdef
 from web import server
 
 TASK = 'schedule: "0 9 * * 1-5"\ncommand: echo hi\ngroup: reports\n'
@@ -195,6 +197,20 @@ class Cli(base.Case):
         self.assertIn("5 cron fields", err)
         self.assertEqual(self.run_cli("remove", "rep", "--purge-runs")[0], 0)
         self.assertEqual(self.run_cli("runs", "rep")[0], 2)
+
+    def test_notify_after_edit_show(self):
+        self.assertEqual(self.run_cli("add", "rep", "--schedule", "*/5 * * * *", "--command", "x",
+                                      "--notify_after", "2")[0], 0)
+        self.assertEqual(taskdef.load("rep").notify_after, 2)
+        rc, out, _ = self.run_cli("edit", "rep", "--notify", "failure", "--notify_after", "3")
+        self.assertEqual(rc, 0, out)
+        rc, out, _ = self.run_cli("show", "rep")
+        self.assertRegex(out, r"notify\s+failure")
+        self.assertRegex(out, r"notify_after\s+3 failed runs in a row")
+        self.assertEqual(self.run_cli("edit", "rep", "--notify_after", "0")[0], 2)
+        self.assertEqual(ops.task_json(taskdef.load("rep"), "ok")["notifyAfter"], 3)
+        self.assertEqual(ops.edit("rep", {"notify_after": "4"}), "rep")  # web editor
+        self.assertEqual(taskdef.load("rep").notify_after, 4)
 
     def test_enable_disable(self):
         self.assertEqual(self.run_cli("add", "rep", "--schedule", "0 9 * * *", "--command", "echo hi")[0], 0)
