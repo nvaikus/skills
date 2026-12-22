@@ -232,8 +232,10 @@ class Session:
             return CliError(f"WhatsApp refused the connection: {_enum(e, 'Reason')} {getattr(e, 'Message', '')}".strip())
         if kind == "replaced":
             return CliError(f"another client took over account {a!r}'s session (same session file used elsewhere?)")
-        if kind == "outdated":
-            return CliError("WhatsApp says this client is outdated - run: wa-cli deps --upgrade")
+        if kind == "outdated":  # main.py upgrades neonize once and re-runs (.status)
+            err = CliError("WhatsApp says this client is outdated - run: wa-cli deps --upgrade")
+            err.status = "outdated"
+            return err
         return CliError("WhatsApp connection ended unexpectedly")
 
     def wait_connected(self, timeout=CONNECT_TIMEOUT):

@@ -23,6 +23,7 @@ Terminal = a separate window, or a new tmux window (`Ctrl-b c`, back with `Ctrl-
 - `~/.wa-cli/accounts/<name>/store.db` — wa-cli's message store (SQLite + FTS5, chmod 600). `logout --purge` deletes it.
 - `~/.wa-cli/logs/<name>.log` — neonize/whatsmeow log (warnings and errors).
 - Only one wa-cli runs per account at a time; a second waits up to 20 s, then exit 1 "busy".
+- WhatsApp says "client outdated" → wa-cli runs `deps --upgrade` itself once and re-runs the command; exit 1 with that hint only when no newer neonize exists or the upgrade failed.
 - Machine admins (root/sudo) can read every user's files — separate OS users isolate accounts from each other, not from the admin.
 
 ## Ban risk

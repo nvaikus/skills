@@ -114,6 +114,13 @@ def main(argv=None):
         sys.stderr.write("wa-cli: interrupted\n")
         return 130
     except CliError as e:
+        if getattr(e, "status", None) == "outdated":  # whatsmeow too old: upgrade once, re-run the same command
+            _close(ctx)  # lock + session down before the exec
+            ctx = None
+            from .commands.auth import deps
+            rc = deps.heal(argv, Writer().note)
+            if rc is not None:
+                return rc
         return _fail(e, trace)
     except Exception as e:  # noqa: BLE001
         known = wa.translate(e)
@@ -126,8 +133,12 @@ def main(argv=None):
                          f"{tb.lineno} - bug in wa-cli, rerun with --trace\n")
         return 1
     finally:
-        if ctx:
-            try:
-                ctx.close()
-            except Exception:  # noqa: BLE001  (disconnect noise must not mask the real exit code)
-                pass
+        _close(ctx)
+
+
+def _close(ctx):
+    if ctx:
+        try:
+            ctx.close()
+        except Exception:  # noqa: BLE001  (disconnect noise must not mask the real exit code)
+            pass

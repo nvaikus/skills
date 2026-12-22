@@ -20,6 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 from src import main as main_mod  # noqa: E402
 from src.api import normalize  # noqa: E402
+from src.commands.auth import deps  # noqa: E402
 from src.core import config, wa  # noqa: E402
 from src.core.errors import CliError  # noqa: E402
 
@@ -520,6 +521,76 @@ class Send(Base):
         self.assertEqual(e.code, 1)
         self.assertIn("TEMPORARY BAN", str(e))
         self.assertIn("never retry", str(e))
+
+
+
+class Outdated(Base):
+    """"client outdated" -> `deps --upgrade` once + re-run the same command; never a loop, never pip/venv for real."""
+
+    def run_outdated(self, new="0.13.0", env=None, fail=None):
+        def connect(cfg, account, need_auth=True):
+            raise wa.Session(None, types.SimpleNamespace(release=lambda: None), account, True).fatal("outdated", None)
+
+        def install(note, upgrade=False):
+            self.installs.append(upgrade)
+            if fail:
+                raise fail
+            return {"venv": "/v", "python": "3.13", "neonize": new}
+        self.installs, self.execs = [], []
+        with mock.patch.object(deps, "install", install), mock.patch.object(deps, "_installed", lambda: "0.5.2"), \
+                mock.patch.object(deps.os, "execv", lambda *a: self.execs.append(a)), \
+                mock.patch.dict(os.environ, env or {}), mock.patch.object(deps.sys, "platform", "linux"):
+            code, out, err = self.cli("--account", "w", "sync", connect=connect)
+            guard = os.environ.get(deps.GUARD)
+        return code, err, guard
+
+    def test_outdated_upgrades_once_and_reexecs_same_command(self):
+        code, err, guard = self.run_outdated()
+        self.assertEqual(self.installs, [True])
+        self.assertEqual(len(self.execs), 1)
+        path, argv = self.execs[0]
+        self.assertEqual((path, argv[0], argv[1], argv[2:]), ("/v/bin/python", "/v/bin/python", str(deps.ENTRY),
+                                                             ["--account", "w", "sync"]))
+        self.assertEqual(guard, "1")
+        self.assertIn("# neonize 0.5.2 -> 0.13.0", err)
+
+    def test_session_stopped_before_exec(self):
+        s = FakeSession()
+
+        def events(quiet=1.5, maximum=20):
+            raise wa.Session(None, None, "a", True).fatal("outdated", None)
+            yield
+        s.events = events
+        seen = []
+        with mock.patch.object(deps, "install", lambda note, upgrade=False: {"venv": "/v", "neonize": "0.13.0"}), \
+                mock.patch.object(deps, "_installed", lambda: "0.5.2"), mock.patch.dict(os.environ), \
+                mock.patch.object(deps.os, "execv", lambda *a: seen.append(list(s.calls))):
+            self.cli("sync", session=s)
+        self.assertEqual(seen, [[("stop",)]])
+
+    def test_guard_set_no_upgrade_manual_hint(self):
+        code, err, _ = self.run_outdated(env={deps.GUARD: "1"})
+        self.assertEqual((code, self.installs, self.execs), (1, [], []))
+        self.assertIn("wa-cli deps --upgrade", err)
+
+    def test_upgrade_fails_manual_hint(self):
+        code, err, _ = self.run_outdated(fail=CliError("pip install failed:\nno network"))
+        self.assertEqual((code, self.installs, self.execs), (1, [True], []))
+        self.assertIn("auto-upgrade failed", err)
+        self.assertIn("wa-cli: WhatsApp says this client is outdated - run: wa-cli deps --upgrade", err)
+
+    def test_same_version_manual_hint(self):
+        code, err, guard = self.run_outdated(new="0.5.2")
+        self.assertEqual((code, self.installs, self.execs, guard), (1, [True], [], None))
+        self.assertIn("wa-cli deps --upgrade", err)
+
+    def test_other_fatal_never_upgrades(self):
+        def connect(cfg, account, need_auth=True):
+            raise wa.Session(None, None, account, True).fatal("replaced", None)
+        with mock.patch.object(deps, "install", side_effect=AssertionError("upgraded")):
+            code, _, err = self.cli("sync", connect=connect)
+        self.assertEqual(code, 1)
+        self.assertIn("took over", err)
 
 
 class GroupsChannels(Base):
