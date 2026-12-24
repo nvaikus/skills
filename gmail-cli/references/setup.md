@@ -2,7 +2,7 @@
 
 ## Layout
 - `~/.claude/gmail/<profile>/`: `config.json` (client id/secret, project, account; chmod 600), `token.json` (refresh token, chmod 600), `login-pending.json` while a login runs. Root `config.json` = `default_profile` (the first finished onboarding sets it). Survives skill updates.
-- Env: `GMAIL_PROFILE` (= `--profile`), `GMAIL_ROOT`, `GMAIL_DOWNLOADS` (attachment default dir, else `<tmp>/gmail`), `GMAIL_CLIENT_ID`/`GMAIL_CLIENT_SECRET` (override, never stored).
+- Env: `GMAIL_PROFILE` (= `--profile`), `GMAIL_ROOT`, `GMAIL_DOWNLOADS` (attachment default dir, else `<tmp>/gmail-<user>/`, mode 0700; a foreign-owned one is never written into), `GMAIL_CLIENT_ID`/`GMAIL_CLIENT_SECRET` (override, never stored).
 - `profiles --remove NAME` deletes only local files; the grant stays at myaccount.google.com/permissions.
 
 ## The OAuth key
