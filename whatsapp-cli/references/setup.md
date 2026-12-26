@@ -4,7 +4,7 @@ First run = two steps; walk the user through them one at a time, in their langua
 
 | step | who | what |
 |---|---|---|
-| 1 | agent | `wa-cli deps` — venv `~/.wa-cli/venv` with neonize (whatsmeow as a bundled native lib). Needs Python 3.10+ and the system libmagic: macOS `brew install libmagic`, Debian `sudo apt install libmagic1 python3-venv`. No `wa-cli` on PATH → `ln -sf ~/.claude/skills/whatsapp-cli/wa-cli.py ~/.local/bin/wa-cli` |
+| 1 | agent | `wa-cli deps` — venv `~/.wa-cli/venv` with neonize (whatsmeow as a bundled native lib). No `wa-cli` on PATH → `ln -sf ~/.claude/skills/whatsapp-cli/wa-cli.py ~/.local/bin/wa-cli` |
 | 2 | user | `wa-cli login` in a terminal, link the device; then the agent checks `wa-cli whoami` |
 
 Terminal = a separate window, or a new tmux window (`Ctrl-b c`, back with `Ctrl-b n`). `!` in Claude Code is not a terminal: no tty.
