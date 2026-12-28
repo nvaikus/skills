@@ -1,5 +1,6 @@
 """Login flows (QR / phone code, then the 2FA cloud password) and the account row."""
 import getpass
+import os
 import sys
 import time
 
@@ -43,6 +44,20 @@ def login_phone(client, phone):
         return _password(client)
 
 
+def _console_qr(matrix, out):
+    """Linux text console: its fonts often lack half-blocks, so a module is two background-coloured spaces."""
+    try:
+        cols, rows = os.get_terminal_size(out.fileno())
+    except (AttributeError, OSError, ValueError):
+        cols = rows = 0  # not a terminal: size unknown, just draw
+    # +1 row: the cursor sits on the line below the code
+    if rows and cols and (rows < len(matrix) + 1 or cols < 2 * len(matrix)):
+        raise CliError(f"console {cols}x{rows} is too small for the QR ({2 * len(matrix)}x{len(matrix) + 1}) - "
+                       "use tg-cli login --phone +<number>")
+    for row in matrix:
+        out.write("".join("\x1b[40m  " if dark else "\x1b[47m  " for dark in row) + "\x1b[0m\n")
+
+
 def _show_qr(url, out):
     try:
         import qrcode
@@ -51,7 +66,11 @@ def _show_qr(url, out):
         return
     q = qrcode.QRCode(border=1)
     q.add_data(url)
-    q.print_ascii(out=out, invert=True)
+    if os.environ.get("TERM") == "linux":
+        q.border = 2
+        _console_qr(q.get_matrix(), out)
+    else:
+        q.print_ascii(out=out, invert=True)
     out.flush()
 
 

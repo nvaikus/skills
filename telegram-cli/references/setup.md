@@ -28,7 +28,7 @@ One app per Telegram account. Keys identify the program, not the person — but 
 
 ## Login and accounts
 
-- `tg-cli login`: QR → phone: Telegram → Settings → Devices → Link Desktop Device. `--phone +…` instead: code arrives in the Telegram app. 2FA cloud password is asked after either. QR refreshes every 30 s, gives up after 3 min.
+- `tg-cli login`: QR → phone: Telegram → Settings → Devices → Link Desktop Device. `--phone +…` instead: code arrives in the Telegram app. 2FA cloud password is asked after either. QR refreshes every 30 s, gives up after 3 min. On a bare Linux console (`TERM=linux`) the QR is drawn with coloured spaces; console too small for it → exit 1, use `--phone`.
 - Several accounts: `tg-cli --account work login`; `default_account` in config picks the one used without `--account`; `tg-cli accounts` lists them.
 - Session = `~/.tg-cli/sessions/<account>.session`, chmod 600, full account access, lives until `tg-cli logout` or termination in Settings → Devices. One session per machine; the same file on two machines at once can get it revoked. Exit 2 "no longer authorized" → terminated from the phone; log in again.
 - `tg-cli sessions`: every device / app logged in to the account (= Settings → Devices; `current` = this session). claude-tg's device lock polls it to catch a new login.
