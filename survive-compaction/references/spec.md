@@ -43,6 +43,6 @@ Main text: compaction just happened, the CLAUDE.md rule applies before any other
 
 ## State and limits
 
-- `<state>` = `~/.claude/.ctx-usage.d/` (statuslines that already write the counter there need no wrapper). Keys: ids with every char outside `[A-Za-z0-9-]` turned into `_`. Files: `<key>` counter, `<key>.lvl` orders given, `<key>.seen` boundary count, `<key>.pending`, `<session>.override`, `compact-log.tsv`. Meter prunes everything but `.tsv` older than 7 days when a new session's counter is first written.
+- `<state>` = `~/.claude/.ctx-usage.d/` (statuslines that already write the counter there need no wrapper). Keys: ids with every char outside `[A-Za-z0-9-]` turned into `_`. Files: `<key>` counter (absent → last main-session usage in the transcript after its last compaction), `<key>.lvl` orders given, `<key>.seen` boundary count, `<key>.pending`, `<session>.override`, `compact-log.tsv`. Meter prunes everything but `.tsv` older than 7 days when a new session's counter is first written.
 - Limits are absolute tokens, derived from `autoCompactWindow` (default 200000): NUDGE 55 %, FINAL 72.5 %, REARM 30 %, expected compaction 84 % (shown in the text, in k). Never `used_percentage`: it measures against the whole window instead of the point where compaction fires.
 - Override for tests: `<state>/<session>.override` = `NUDGE FINAL [REARM]`.

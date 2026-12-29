@@ -74,6 +74,21 @@ class MainSession(Base):
         self.assertEqual(self.hook("watch.sh", {"cwd": "/x"}), "")
         self.assertEqual(self.hook("watch.sh", "not json"), "")
 
+    def test_transcript_used_without_counter(self):
+        self.tp.write_text(self.usage_line(150000, usage_first=True) + '{"type":"user","toolUseResult":{"usage":{}}}\n'
+                           + '{"isSidechain":true,' + self.usage_line(900)[1:])
+        self.assertIn("150k tokens", self.ctx(self.hook("watch.sh", self.tool())))
+        self.assertEqual(self.hook("watch.sh", self.tool()), "")
+
+    def test_transcript_size_before_compaction_ignored(self):
+        self.tp.write_text(self.usage_line(150000) + '{"type":"system","subtype":"compact_boundary"}\n')
+        self.assertEqual(self.hook("watch.sh", self.tool()), "")
+
+    def test_counter_wins_over_transcript(self):
+        self.tp.write_text(self.usage_line(150000))
+        self.counter(50000)
+        self.assertEqual(self.hook("watch.sh", self.tool()), "")
+
     def test_first_order_once_then_second_then_rearm(self):
         (self.docs / "myrepo-old.md").write_text("x")
         self.counter(120000)

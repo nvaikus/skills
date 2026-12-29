@@ -11,7 +11,7 @@ Compaction swaps the exact history for a summary. A CLAUDE.md rule "keep a progr
 
 - Hooks measure and instruct; they never write `~/.claude/progress/<repo>-<task-slug>.md`.
 - Limits are absolute token counts derived from `autoCompactWindow`, never `used_percentage`.
-- The main session's size exists only in the statusLine JSON, so the statusLine must store it (`meter.sh`, or an existing statusline that already writes `~/.claude/.ctx-usage.d/<session>`).
+- The main session's size comes from the statusLine JSON, stored by the statusLine (`meter.sh`, or an existing statusline that already writes `~/.claude/.ctx-usage.d/<session>`). No counter → last usage in the session's transcript.
 - Subagents get no compaction events and no SessionStart: everything about them comes from their own transcript.
 
 ## Routing

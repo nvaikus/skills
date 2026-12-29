@@ -1,6 +1,6 @@
 #!/bin/bash
 # watch.sh: PostToolUse hook, every tool.
-# Main session: reads the statusline counter, issues the two context-size orders.
+# Main session: reads the statusline counter (without one: the transcript), issues the two context-size orders.
 # Subagent (payload has agent_id): reads its own transcript for size and for new
 # compact_boundary records, and hands it the post-compaction order (it gets no
 # SessionStart of its own).
@@ -44,8 +44,15 @@ if [ -n "$aid" ]; then
   doc="the progress doc whose path your brief gave you (no path given: ~/.claude/progress/<repo>-<task-slug>.md)"
   repo=""
 else
-  [ -f "$state_dir/$key" ] || exit 0
-  used=$(head -1 "$state_dir/$key")
+  if [ -f "$state_dir/$key" ]; then
+    used=$(head -1 "$state_dir/$key")
+  else
+    # No statusline counter: last usage in the transcript, unless a compaction came after it.
+    [ -f "$tp" ] || exit 0
+    used=$(tail -n 150 "$tp" | grep -F -e '"type":"assistant"' -e '"compact_boundary"' |
+      grep -F -e '"usage"' -e '"compact_boundary"' | grep -vF '"isSidechain":true' | tail -n 1 |
+      jq -r 'select(.type == "assistant") | [.message.usage | .input_tokens, .cache_read_input_tokens, .cache_creation_input_tokens] | map(. // 0) | add' 2>/dev/null)
+  fi
   repo=$(basename "${cwd:-$PWD}")
   doc="~/.claude/progress/${repo}-<task-slug>.md"
 fi
