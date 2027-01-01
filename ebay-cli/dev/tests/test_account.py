@@ -387,5 +387,85 @@ class TestBlankTab(unittest.TestCase):
         self.assertTrue(actions)
 
 
+NODE_SIGNIN = r"""
+const cases = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));
+(async () => {
+  const out = [];
+  for (const c of cases) {
+    const fn = eval(c.script);
+    // headers: url -> markers the #gh header holds (a selector containing one of them matches)
+    const page = {u: c.url, gotos: [], url() { return this.u; }, isClosed() { return false; },
+      async goto(u) { this.gotos.push(u); this.u = (c.redirect || {})[u] || u; },
+      async waitForLoadState() {}, async bringToFront() {}, async close() {},
+      locator() { const l = {first: () => l, async waitFor() {}, async isVisible() { return false; }, async click() {}}; return l; },
+      async evaluate(f) {
+        const m = (c.headers || {})[this.u];
+        global.document = {querySelector: s => s === '#gh' && m ? {querySelector: q => m.some(x => q.includes(x)) ? {} : null} : null};
+        return f();
+      },
+      context() { return {cookies: async () => c.cookies, pages: () => [page], newPage: async () => page}; }};
+    const res = await fn(page);
+    out.push({res, gotos: page.gotos.filter(u => u !== 'about:blank')});
+  }
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+class TestSignedInCheck(unittest.TestCase):
+    """live 2027-01-01: signed in on ebay.de, cookie `ebay` without `sin=in` -> `ebay login` said exit 5."""
+    IN = [".gh-identity__greeting"]
+    OUT = ["gh-identity-signed-out", "//signin."]
+    NEW = [{"name": "ebay", "value": "%5Ejs%3D1%5Esbf%3D%23000000%5E"}, {"name": "ebaysid", "value": "x"}]
+    HOME = "https://www.ebay.de/"
+
+    def script(self, body, d=None):
+        if d is None:
+            d = Path(tempfile.mkdtemp())
+            (d / "prelude.js").write_text((browser.JS / "prelude.js").read_text())
+            (d / "probe.js").write_text(body)
+        with mock.patch.object(browser, "JS", d):
+            return browser._script("probe", {"T": browser.TIMEOUTS, "domain": "ebay.de"})
+
+    def node(self, cases):
+        d = Path(tempfile.mkdtemp())
+        (d / "cases.json").write_text(json.dumps(cases))
+        (d / "h.js").write_text(NODE_SIGNIN)
+        r = subprocess.run([shutil.which("node"), str(d / "h.js"), str(d / "cases.json")], capture_output=True,
+                           text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_logged_in_signals(self):
+        if not shutil.which("node"):
+            self.skipTest("node not on PATH")
+        probe = self.script("return {status: 'ok', v: await loggedIn()};")
+        mye = "https://www.ebay.de/mye/myebay/summary"
+        cases = [  # (start url, cookies, headers, redirect) -> (logged in, pages loaded)
+            ((mye, self.NEW, {mye: self.IN}, {}), (True, [])),  # the live case: header says yes
+            (("about:blank", self.NEW, {self.HOME: self.IN}, {}), (True, [self.HOME])),
+            (("about:blank", self.NEW[:1], {self.HOME: self.IN}, {}), (False, [])),  # never signed in: no page load
+            (("about:blank", [{"name": "ebay", "value": "%5Esin%3Din%5E"}], {}, {}), (True, [])),  # legacy cookie
+            ((self.HOME, self.NEW, {self.HOME: self.OUT}, {}), (False, [])),  # header says no, cookie left over
+            (("about:blank", self.NEW, {self.HOME: self.OUT}, {}), (False, [self.HOME])),
+            (("about:blank", self.NEW, {}, {self.HOME: "https://signin.ebay.de/x"}), (False, [self.HOME])),
+        ]
+        out = self.node([{"script": probe, "url": u, "cookies": ck, "headers": h, "redirect": r}
+                         for (u, ck, h, r), _ in cases])
+        for ((u, *_), want), o in zip(cases, out):
+            self.assertEqual((o["res"].get("v"), o["gotos"]), want, (u, o))
+
+    def test_login_signin_redirect_to_my_ebay_is_logged_in(self):
+        if not shutil.which("node"):
+            self.skipTest("node not on PATH")
+        mye = "https://www.ebay.de/mye/myebay/summary"
+        login = browser._script("login", {"T": browser.TIMEOUTS, "domain": "ebay.de"})
+        out = self.node([{"script": login, "url": "about:blank", "cookies": [], "headers": {mye: self.IN},
+                          "redirect": {"https://signin.ebay.de/": mye}},
+                         {"script": login, "url": "about:blank", "cookies": [], "headers": {}, "redirect": {}}])
+        self.assertEqual(out[0]["res"], {"status": "ok", "logged_in": True})
+        self.assertEqual((out[1]["res"]["logged_in"], out[1]["gotos"]), (False, ["https://signin.ebay.de/"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -13,5 +13,7 @@
     step = 'open-signin';
     // go() would treat the sign-in page as "not logged in": plain goto here
     await page.goto('https://signin.' + P.domain + '/', {timeout: T.nav, waitUntil: 'domcontentloaded'});
+    // live 2027-01-01: signed in, signin.* redirects to My eBay (/mye/myebay/summary): that is a yes, not a human step
+    if (!/^https?:\/\/signin\./.test(page.url()) && (await headerSignedIn()) === true) return {status: 'ok', logged_in: true};
     await page.bringToFront().catch(() => {});
     return {status: 'ok', logged_in: false, url: page.url()};

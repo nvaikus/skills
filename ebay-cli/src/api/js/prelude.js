@@ -5,10 +5,33 @@
   const WWW = 'https://www.' + P.domain;
   const norm = s => String(s || '').replace(/\s+/g, ' ').trim();
 
+  async function headerSignedIn() {
+    // live 2027-01-01: the global header (#gh, every eBay page) is the server's answer. Signed in:
+    // `.gh-identity__greeting` "Hallo vai9671!"; signed out: `.gh-identity-signed-out-*` with a signin.* link.
+    // true | false | null (no eBay page / no header here)
+    if (!/^https?:\/\/[\w.-]*ebay\./.test(page.url())) return null;
+    await page.locator('#gh .gh-identity').first().waitFor({state: 'attached', timeout: 5000}).catch(() => {});
+    return await page.evaluate(() => {
+      const gh = document.querySelector('#gh');
+      if (!gh) return null;
+      if (gh.querySelector('[class*="gh-identity-signed-out"], a[href*="//signin."]')) return false;
+      return gh.querySelector('.gh-identity__greeting') ? true : null;
+    }).catch(() => null);
+  }
+
   async function loggedIn() {
-    // live 2026-10: cookie `ebay` carries `sin=in` (url-encoded) while signed in, any market
+    const dom = await headerSignedIn();
+    if (dom !== null) return dom;
     const ck = await page.context().cookies(WWW);
-    return ck.some(c => c.name === 'ebay' && /sin%3Din/.test(c.value));
+    // live 2026-10: cookie `ebay` carried `sin=in` while signed in; live 2027-01-01 it is gone (`^js=1^sbf=#000000^`)
+    // while signed in - kept as a fast yes for accounts that still get it
+    if (ck.some(c => c.name === 'ebay' && /sin%3Din/.test(c.value))) return true;
+    // live 2027-01-01: `ebaysid` is set by the sign-in only (a fresh anonymous context has none): none = signed out
+    if (!ck.some(c => c.name === 'ebaysid')) return false;
+    // the cookie can outlive the login: ask the home page header
+    try { await go(WWW + '/'); } catch (e) { if (e === LOGIN) return false; throw e; }
+    await page.waitForLoadState('load', {timeout: T.nav}).catch(() => {});
+    return (await headerSignedIn()) === true;
   }
 
   async function go(url) {
