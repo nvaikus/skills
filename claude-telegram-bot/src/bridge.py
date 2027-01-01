@@ -879,8 +879,10 @@ class Bridge:
 
     def offer_enroll(self, chat=None, thread=None, auto=False):
         """Pending (no device enrolled, not held): a fresh one-time code + the Mini App button, to the owner's private
-        chat only. auto (start, reset): skipped while a code is still open. State.new_code(telegram=True) refuses once
+        chat only. auto (start, reset): skipped while a code is still open. watch_only: never a code. State.new_code(telegram=True) refuses once
         a device is enrolled or while held, so a code never reaches Telegram then."""
+        if self.dl.get("watch_only"):  # no Face ID wanted: silent at start, /unlock explains the host-only unlock
+            return None if auto else self.say_lock(chat, thread, self.s("lock.watch_only"))
         if not self.owner:
             return log.info("device lock: pending, owner unknown yet: enrollment code on /unlock")
         owner = int(self.owner)

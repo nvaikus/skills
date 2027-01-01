@@ -37,6 +37,7 @@ Contents: How it works · Setup · Daily use · Kill switch · Step-up · New-lo
 | `unlock_hours` / `stepup_minutes` | 12 / 5 | what one Face ID buys |
 | `init_max_age` | 600 | s a Mini App launch stays valid |
 | `watch_account` / `watch_interval` | `default` / 30 | tg-cli account polled for new logins; `""` = no watcher |
+| `watch_only` | false | no Face ID planned: never a Telegram enrollment code (no start-up nag; `/unlock` says how it works); a new login still holds, lifted on the host |
 | `alert_email` | - | mailed on a new login / watcher trouble (gmail CLI default profile) |
 | `stepup_extra` | `[]` | extra regexes for step-up (Bash command / file path) |
 

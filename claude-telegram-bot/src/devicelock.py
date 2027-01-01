@@ -30,6 +30,7 @@ DEFAULTS = {
     "unlock_hours": 12,        # a Face ID unlock lasts this long
     "stepup_minutes": 5,       # a Face ID approves step-up actions for this long
     "init_max_age": 600,       # seconds a Mini App initData stays valid
+    "watch_only": False,       # no Face ID planned: no enrollment codes in Telegram, only the new-login hold
     "watch_account": "default",  # tg-cli account watched for new logins; "" = no watcher
     "watch_interval": 30,
     "alert_email": None,       # address mailed (gmail-cli default profile) on a new login / watcher trouble

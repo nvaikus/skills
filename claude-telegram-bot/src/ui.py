@@ -45,6 +45,8 @@ S = {
                        "Enrollment code: <code>{code}</code> (one use, 10 min)\n\nTap the button → allow biometrics "
                        "→ type the code → Face ID. From then on Telegram input needs your Face ID.",
         "lock.enroll_dm": "🔑 Enrollment code sent to the private chat with the bot.",
+        "lock.watch_only": "🔑 Device lock: watch-only - no Face ID, the bot works as usual. A new Telegram login "
+                           "locks it; lift on the host terminal: <code>claude-tg lock trust</code>.",
         "lock.held": "🔒 Bot locked: {why}. No Face ID device is enrolled yet, so this lock is lifted only on the "
                      "host terminal: <code>claude-tg lock trust</code> (the new login is yours) or "
                      "<code>claude-tg lock unlock</code>; or enroll with a code from <code>claude-tg lock enroll</code>.",
@@ -135,6 +137,8 @@ S = {
                        "как обычно.\n\nКод подключения: <code>{code}</code> (одноразовый, 10 мин)\n\nНажмите кнопку → "
                        "разрешите биометрию → введите код → Face ID. Дальше ввод из Telegram требует вашего Face ID.",
         "lock.enroll_dm": "🔑 Код подключения отправлен в личку с ботом.",
+        "lock.watch_only": "🔑 Блокировка устройством: только наблюдение - без Face ID, бот работает как обычно. "
+                           "Новый вход в Telegram блокирует бота; снять в терминале хоста: <code>claude-tg lock trust</code>.",
         "lock.held": "🔒 Бот заблокирован: {why}. Устройства с Face ID ещё нет, поэтому снять блокировку можно только "
                      "в терминале хоста: <code>claude-tg lock trust</code> (новый вход ваш) или "
                      "<code>claude-tg lock unlock</code>; или подключить телефон кодом из <code>claude-tg lock enroll</code>.",

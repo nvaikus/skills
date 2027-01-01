@@ -413,6 +413,23 @@ class Pending(GateBase):
         b.on_auth(None)  # the code message is edited away
         self.assertTrue(any(m == "editMessageText" and "Unlocked" in p["text"] for m, p in b.bot.calls))
 
+    def test_watch_only_never_sends_a_code_but_holds(self):
+        b = self.bridge(cfg=lock_cfg(watch_only=True), pending=True)
+        b.check_pending()
+        self.assertEqual(self.sends(b), [])  # no nag at start
+        for cmd in ("/unlock", "/enroll"):
+            self.msg(b, cmd, mid=14)
+        self.assertTrue(self.sends(b))
+        self.assertFalse(any(self.code_in(p["text"]) for p in self.sends(b)))
+        self.assertFalse(State().code_open())
+        self.assertIn("watch-only", self.sends(b)[-1]["text"])
+        rows = [{"hash": 1}]
+        with mock.patch.object(devicelock, "tg_sessions", side_effect=[rows, rows + [{"hash": 2, "device": "x"}]]), \
+                mock.patch.object(b, "alert"):
+            b.watch_once()
+            b.watch_once()
+        self.assertTrue(State().gated())  # a new login still locks
+
     def test_auto_skipped_while_code_open(self):
         b = self.bridge(pending=True)
         State().new_code()
