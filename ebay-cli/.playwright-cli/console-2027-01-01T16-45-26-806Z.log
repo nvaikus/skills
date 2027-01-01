@@ -1,6 +1,0 @@
-[    1414ms] [ERROR] Permissions policy violation: unload is not allowed in this document. @ https://ir.ebaystatic.com/rs/c/discoveryplatformweb/2e81c166/_nAYAeL5m.js:1
-[    1718ms] [WARNING] Header: trk missing @ https://ir.ebaystatic.com/rs/c/globalheaderweb/2e81c166/index_lcNW.d6328441.js:0
-[    1821ms] [WARNING] Header: trk missing @ https://ir.ebaystatic.com/rs/c/globalheaderweb/2e81c166/index_lcNW.d6328441.js:0
-[    1821ms] [WARNING] Header: trk missing @ https://ir.ebaystatic.com/rs/c/globalheaderweb/2e81c166/index_lcNW.d6328441.js:0
-[    1864ms] [WARNING] Header: trk missing @ https://ir.ebaystatic.com/rs/c/globalheaderweb/2e81c166/index_lcNW.d6328441.js:0
-[    1866ms] [WARNING] The PerformanceObserver does not support buffered flag with the entryTypes argument. @ https://ir.ebaystatic.com/rs/c/discoveryplatformweb/2e81c166/_nAYAeL5m.js:1
