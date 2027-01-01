@@ -171,7 +171,7 @@ def read_settings(arg):
 
 
 def spawn(bot, cfg, title, cwd, prompt, icon=None, system=None, silent=False, show=None, quiet=False,
-          mention=None, chat=None, start_icon=None, settings=None) -> dict:
+          mention=None, chat=None, start_icon=None, settings=None, model=None) -> dict:
     """`icon` = the topic's base icon (stored, `topic-icon base` restores it); `start_icon` = the icon the topic is
     created with instead, not stored (e.g. a ❗ mark set in createForumTopic: no separate, skippable editForumTopic)."""
     path = Path(os.path.expanduser(cwd or cfg["default_cwd"])).resolve()
@@ -191,6 +191,8 @@ def spawn(bot, cfg, title, cwd, prompt, icon=None, system=None, silent=False, sh
         topic["system"] = system
     if settings:
         topic["settings"] = settings
+    if model:  # claude --model for this topic's runs (triage: notify_triage.model)
+        topic["model"] = model
     if quiet:
         topic["quiet"] = True
     msg = post(bot, chat, thread, prompt, silent, show, cfg, mention)

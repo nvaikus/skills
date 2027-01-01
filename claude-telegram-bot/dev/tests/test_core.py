@@ -3511,6 +3511,55 @@ class Triage(unittest.TestCase):
         self.assertIsNone(sk(only, a(), "system", ev, env={}))
         self.assertIsNotNone(sk(only, a(), "events", ev, env={}))
 
+    def test_routine_events_skip_llm_triage(self):
+        sk, a = self.tr.skip, self.args
+        for line in ("backup — recovered after 3 failed runs", "ℹ home: itarasov OOM in its own cap",
+                     "mail-sync back to normal", "Бэкап снова работает"):
+            self.assertIsNotNone(sk(self.CFG, a(), "system", line, env={}), line)
+        for line in ("backup — failed, not recovered", "disk 95% full", self.EVENT):  # real failures still triage
+            self.assertIsNone(sk(self.CFG, a(), "system", line, env={}), line)
+        oom = "home: killed python (itarasov, 1992 MiB) [kernel memcg OOM, cap of user-1003.slice]"
+        cfg = dict(self.CFG, notify_triage={"enabled": True, "routine": [r"kernel memcg OOM, cap of user-\d+"]})
+        self.assertEqual(sk(cfg, a(), "system", oom, env={}), r"routine (kernel memcg OOM, cap of user-\d+)")
+        self.assertIsNone(sk(cfg, a(), "system", "home: killed node (vaikus, 5 MiB) [kernel OOM]", env={}))
+        with mock.patch("sys.stderr"):  # a broken regex never blocks triage
+            self.assertIsNone(sk(dict(self.CFG, notify_triage={"enabled": True, "routine": ["("]}), a(), "system",
+                                 oom, env={}))
+        self.assertIsNone(sk(self.CFG, a(triage=True), "system", "job — recovered", env={}))  # --triage forces
+
+    def test_defaults_sonnet_and_one_per_day(self):
+        s = self.tr.settings(self.CFG)
+        self.assertEqual((s["model"], s["cooldown_minutes"]), ("sonnet", 1440))
+        self.assertIn("--model", runner.build_argv("claude", None, ["--model", "opus"], model="sonnet")[-2:])
+        self.assertNotIn("--model", runner.build_argv("claude", None, []))
+
+    def test_triage_topic_runs_on_its_model(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "STATE_DIR", Path(d)):
+            self.tr.after_notify(self.Bot(), dict(self.CFG, default_cwd=d), self.args(), "system", self.EVENT,
+                                 {"chat": 7, "thread": 300, "message_ids": [40]}, env={})
+            item = json.loads(next((Path(d) / "inbox").glob("*.json")).read_text())
+            self.assertEqual(item["topic"]["model"], "sonnet")
+            self.assertIn("model `sonnet`", item["msg"]["text"])
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "STATE_DIR", Path(d)):
+            cfg = dict(self.CFG, default_cwd=d, notify_triage={"enabled": True, "model": ""})
+            self.tr.after_notify(self.Bot(), cfg, self.args(), "system", self.EVENT,
+                                 {"chat": 7, "thread": 300, "message_ids": [40]}, env={})
+            item = json.loads(next((Path(d) / "inbox").glob("*.json")).read_text())
+            self.assertNotIn("model", item["topic"])  # "" = the bot's own model
+
+    def test_repeat_line_is_one_message_edited(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(config, "STATE_DIR", Path(d)):
+            cfg, bot = dict(self.CFG, default_cwd=d), self.Bot()
+            r = {"chat": 7, "thread": 300, "message_ids": [40]}
+            for _ in range(32):
+                self.tr.after_notify(bot, cfg, self.args(), "system", self.EVENT, r, env={})
+            sends = [p for m, p in bot.calls if m == "sendMessage" and "#" in p.get("text", "")]
+            edits = [p for m, p in bot.calls if m == "editMessageText"]
+            self.assertEqual(len([m for m, _ in bot.calls if m == "createForumTopic"]), 1)
+            self.assertEqual(len(sends), 1)  # one 🔁 message (was 5: #2 #4 #8 #16 #32)
+            self.assertEqual(len(edits), 4)
+            self.assertIn("#32", edits[-1]["text"])
+
     def test_recursion_guard(self):
         self.assertEqual(self.tr.skip(self.CFG, self.args(triage=True), "system", self.EVENT,
                                       env={config.RUN_TOPIC_ENV: "123"}), "inside a bot run")
@@ -3566,7 +3615,7 @@ class Triage(unittest.TestCase):
             # cooldown over -> a new topic
             data = json.loads((Path(d) / "triage.json").read_text())
             for e in data["events"].values():
-                e["at"] -= 7 * 3600
+                e["at"] -= 25 * 3600  # default cooldown: one triage per signature per 24 h
             (Path(d) / "triage.json").write_text(json.dumps(data))
             out3 = self.tr.after_notify(bot, cfg, self.args(), "system", again, r, env={})
             self.assertEqual((out3["new"], out3["thread"]), (True, 902))
@@ -3607,6 +3656,14 @@ class Triage(unittest.TestCase):
                                                     "exclude": ["mail", "events"]})
             self.assertEqual(m.main(["triage", "off"]), 0)
             self.assertFalse(json.loads((Path(d) / "c.json").read_text())["notify_triage"]["enabled"])
+            self.assertEqual(m.main(["triage", "on", "--model", "haiku", "--routine", "memcg OOM"]), 0)
+            got = json.loads((Path(d) / "c.json").read_text())["notify_triage"]
+            self.assertEqual((got["model"], got["routine"]), ("haiku", ["memcg OOM"]))
+            self.assertEqual(m.main(["triage", "on", "--routine", "("]), 2)  # bad regex: config untouched
+            self.assertEqual(json.loads((Path(d) / "c.json").read_text())["notify_triage"]["routine"], ["memcg OOM"])
+            self.assertEqual(m.main(["triage", "on", "--model", "default", "--routine", "none"]), 0)
+            got = json.loads((Path(d) / "c.json").read_text())["notify_triage"]
+            self.assertEqual((got["model"], got["routine"]), ("", []))
 
 
 class ShortTitles(unittest.TestCase):

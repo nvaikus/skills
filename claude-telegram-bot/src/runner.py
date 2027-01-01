@@ -79,7 +79,8 @@ def settings_ok(path) -> bool:
         return False
 
 
-def build_argv(claude: str, session_id, extra_args, permission_mode="bypass", system=None, settings=None) -> list:
+def build_argv(claude: str, session_id, extra_args, permission_mode="bypass", system=None, settings=None,
+               model=None) -> list:
     """Prompts go in on stdin as user lines (one process, many turns); --replay-user-messages echoes each
     line with its uuid when claude takes it in -> we know which `result` answered which message."""
     argv = [claude, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
@@ -89,6 +90,8 @@ def build_argv(claude: str, session_id, extra_args, permission_mode="bypass", sy
     else:  # auto: classifier-gated; denials come back as tool errors (streamjson "denied"), the run goes on
         argv += ["--permission-mode", permission_mode]
     argv += list(extra_args)
+    if model:  # per-topic model (triage topics: notify_triage.model), after claude_args so it wins
+        argv += ["--model", model]
     if system:  # per-topic role (claude-tg spawn --system)
         argv += ["--append-system-prompt", system]
     if settings:  # per-topic settings file (claude-tg spawn --settings), e.g. a deny list for unattended sessions

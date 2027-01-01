@@ -310,15 +310,21 @@ def main(argv=None):
                                    "sender command) and is told: find the cause, fix if safe and in scope, report "
                                    "cause / fix / what's left; transient + recovered = say so and stop. Skipped for "
                                    "--keep / --replace / --file / --thread / --main-chat / --no-triage, a notify from "
-                                   "inside a bot run (no recursion), a first line with ✅, keys outside --topics or in "
-                                   "--exclude; notify --triage forces one. Same first line (numbers ignored) within "
-                                   "the cooldown: no new topic, the open one counts it (silent line at #2, #4, #8...). "
+                                   "inside a bot run (no recursion), a routine first line (✅, 'recovered', 'back to normal', ℹ, "
+                                   "a --routine regex), keys outside --topics or in --exclude; notify --triage forces "
+                                   "one. Sessions run on --model (sonnet). Same first line (numbers ignored) within "
+                                   "the cooldown (24 h): no new topic, the open one counts it (one silent line, edited "
+                                   "at #2, #4, #8...). "
                                    "State STATE_DIR/triage.json. Triage failures only warn; notify's exit code is "
                                    "unchanged. Prints the settings as JSON.")
     s.add_argument("action", choices=["show", "on", "off"], nargs="?", default="show")
     s.add_argument("--cwd", help="working dir of triage sessions (default: config default_cwd)")
     s.add_argument("--chat", metavar="NAME|ID", help="owner group for triage topics; home = the notification's chat")
-    s.add_argument("--cooldown", type=int, metavar="MIN", help="same event within MIN minutes = no new topic (360)")
+    s.add_argument("--cooldown", type=int, metavar="MIN", help="same event within MIN minutes = no new topic (1440)")
+    s.add_argument("--model", metavar="NAME", help="claude model of triage sessions and their agents (sonnet); "
+                                                   "'default' = the bot's own model")
+    s.add_argument("--routine", nargs="+", metavar="REGEX",
+                   help="first lines matching one of these (case-insensitive) are routine: no triage; 'none' clears")
     s.add_argument("--topics", nargs="+", metavar="KEY", help="only these notify topic keys; 'all' = every key")
     s.add_argument("--exclude", nargs="+", metavar="KEY", help="never these keys; 'none' clears the list")
     s = sub.add_parser("profile", help="show or change the bot's own name, descriptions, profile photo",

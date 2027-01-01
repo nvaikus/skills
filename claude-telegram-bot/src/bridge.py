@@ -1559,7 +1559,7 @@ class Worker:
             batches[0].prompt = HANDOFF_NOTE.format(path=t["handoff"], sid=t.get("prev_session") or "?") + \
                 batches[0].prompt
         argv = runner.build_argv(b.claude, t["session_id"], b.cfg["claude_args"], b.cfg.get("permission_mode"),
-                                 system or None, settings)
+                                 system or None, settings, t.get("model"))
         run = runner.Run(argv, cwd, dict(b.env, **{config.RUN_TOPIC_ENV: str(thread), config.RUN_CHAT_ENV: str(chat)}))
         self.stopped, self.last_stderr = False, run.stderr
         unsent = []

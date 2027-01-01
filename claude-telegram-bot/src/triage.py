@@ -3,11 +3,14 @@
 Opt-in: config `notify_triage` (written only by `claude-tg triage on|off`, the rest of the config untouched) or
 `notify --triage`. Never for --keep / --replace / --file (boards, digests, files), --thread / --main-chat targets, a
 notify from inside a bot run ($CLAUDE_TG_RUN_TOPIC: no recursion), a leak-blocked text, `--no-triage`; without
---triage also not for a first line with ✅ (a recovery), keys outside `topics` (empty = all) or in `exclude`.
+--triage also not for a routine first line: a ✅ (a recovery), a built-in ROUTINE word ("recovered", "back to
+normal", ...) or a config `routine` regex (host-specific routine events); nor keys outside `topics` (empty = all) or
+in `exclude`. Triage sessions run on `model` (default sonnet; "" = the bot's own model), their agents too.
 
 Dedupe: signature = chat + topic key + first line with numbers, hex ids and punctuation removed. Same signature within
-`cooldown_minutes` of its topic's creation -> no new topic: count += 1, a silent "repeat #N" bot line in that topic at
-N = 2, 4, 8, ... (a deleted topic -> a new one). State: STATE_DIR/triage.json under flock STATE_DIR/triage.lock.
+`cooldown_minutes` (default 24 h) of its topic's creation -> no new topic: count += 1, one silent "repeat #N" bot
+message in that topic, edited in place at N = 2, 4, 8, ... (a deleted topic -> a new one). State:
+STATE_DIR/triage.json under flock STATE_DIR/triage.lock.
 The notification gets a URL button to the triage topic (editMessageReplyMarkup after the send).
 Every failure here is a stderr warning: notify's output and exit code stay as without triage."""
 import fcntl
@@ -23,7 +26,11 @@ from pathlib import Path
 from . import config, titles, ui
 from .botapi import TgError
 
-DEFAULTS = {"enabled": False, "cooldown_minutes": 360, "cwd": None, "chat": None, "topics": [], "exclude": []}
+DEFAULTS = {"enabled": False, "cooldown_minutes": 1440, "cwd": None, "chat": None, "topics": [], "exclude": [],
+            "routine": [], "model": "sonnet"}
+# first-line words of events that need no investigation anywhere (a recovery, an informational line)
+ROUTINE = re.compile(r"(?<!not )(?<!never )\brecovered\b|\bback (?:to normal|online)\b|^\s*ℹ|"
+                     r"(?<!не )\bвосстановил(?:ся|ась|ось|ись)\b|(?<!не )\bснова работает", re.I)
 TITLE = titles.TITLE_MAX - 2  # the "🔎 " prefix takes 2 of the topic name budget
 NAME_TIMEOUT = 30  # title model inside notify: a slow model must not hold the failing job long
 OK_MARK = "✅"
@@ -47,7 +54,7 @@ the repo that own it (routing table in CLAUDE.md), recent changes.
 3. Otherwise fix it when the fix is safe and in scope, following that repo's rules (its CLAUDE.md; git: worktree + \
 branch + PR). Destructive, risky or needs a decision: don't, ask instead.
 4. Final message, short: cause / what you fixed / what is left and who must act.
-Answer in the language of the event text. Repeats of this event are counted in this topic, they are not new events."""
+Answer in the language of the event text. Repeats of this event are counted in this topic, they are not new events.{agents}"""
 
 
 def settings(cfg: dict) -> dict:
@@ -104,8 +111,17 @@ def skip(cfg: dict, a, topic, text: str, blocked=False, env=None):
         return f"topic {topic} not in notify_triage.topics"
     if topic in (s["exclude"] or []):
         return f"topic {topic} excluded"
-    if OK_MARK in first_line(text):
+    line = first_line(text)
+    if OK_MARK in line:
         return "recovery (✅)"
+    if ROUTINE.search(line):
+        return "routine event"
+    for rx in s["routine"] or []:
+        try:
+            if re.search(rx, line, re.I):
+                return f"routine ({rx})"
+        except re.error:
+            print(f"claude-tg notify: bad notify_triage.routine regex {rx!r}", file=sys.stderr)
     return None
 
 
@@ -146,22 +162,35 @@ def origin(pid=None, ppid=None) -> dict:
     return out
 
 
-def prompt(key: str, text: str, now: float, src: dict) -> str:
-    return PROMPT.format(text=text.strip(), key=key, host=socket.gethostname(),
+def prompt(key: str, text: str, now: float, src: dict, model=None) -> str:
+    agents = f"\nAgents, if you need any: pass model `{model}` (no bigger model for a triage)." if model else ""
+    return PROMPT.format(text=text.strip(), key=key, host=socket.gethostname(), agents=agents,
                          at=time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime(now)),
                          unit=f", unit {src['unit']}" if src.get("unit") else "",
                          sender=f", sent by `{src['sender']}`" if src.get("sender") else "")
 
 
 def _repeat(bot, cfg, e: dict, text: str) -> bool:
-    """Count a repeat; a silent line at 2, 4, 8, ... False = the topic is gone (open a new one)."""
+    """Count a repeat; one silent line per topic, sent at #2 and edited in place at #4, #8, ...
+    False = the topic is gone (open a new one)."""
     e["count"] = e.get("count", 1) + 1
     if e["count"] & (e["count"] - 1):
         return True
+    body = ui.t(ui.lang(cfg), "triage_repeat", n=e["count"], event=first_line(text)[:200])
+    if e.get("repeat_msg"):
+        try:
+            bot.call("editMessageText", _retries=1, chat_id=e["chat"], message_id=e["repeat_msg"], text=body,
+                     link_preview_options={"is_disabled": True})
+            return True
+        except TgError as err:
+            if "not modified" in err.description:
+                return True
+            e.pop("repeat_msg", None)  # deleted by hand: send a new one
     try:
-        bot.call("sendMessage", chat_id=e["chat"], message_thread_id=e["thread"], disable_notification=True,
-                 text=ui.t(ui.lang(cfg), "triage_repeat", n=e["count"], event=first_line(text)[:200]),
-                 link_preview_options={"is_disabled": True})
+        m = bot.call("sendMessage", chat_id=e["chat"], message_thread_id=e["thread"], disable_notification=True,
+                     text=body, link_preview_options={"is_disabled": True})
+        if isinstance(m, dict) and m.get("message_id"):
+            e["repeat_msg"] = m["message_id"]
     except TgError as err:
         if any(g in err.description for g in GONE):
             return False
@@ -184,8 +213,10 @@ def open_topic(bot, cfg: dict, key: str, text: str, r: dict, now=None, src=None)
             out = {"thread": e["thread"], "link": e["link"], "new": False, "count": e["count"]}
         else:
             chat = config.chat_ref(cfg, s["chat"]) if s["chat"] else r["chat"]
-            sp = inbox.spawn(bot, cfg, title(text, cfg), s["cwd"], prompt(key, text, now, src or origin()), silent=True,
-                             show=ui.t(ui.lang(cfg), "triage_show", event=first_line(text)[:300]), chat=chat)
+            model = s["model"] or None
+            sp = inbox.spawn(bot, cfg, title(text, cfg), s["cwd"], prompt(key, text, now, src or origin(), model),
+                             silent=True, show=ui.t(ui.lang(cfg), "triage_show", event=first_line(text)[:300]),
+                             chat=chat, model=model)
             e = {"thread": sp["thread"], "chat": sp.get("chat", chat), "link": sp["link"], "at": now, "count": 1}
             out = {"thread": e["thread"], "link": e["link"], "new": True, "count": 1}
         events[sig] = e
@@ -245,7 +276,13 @@ def main(cfg: dict, a) -> int:
                     cur["chat"] = a.chat
             if getattr(a, "cooldown", None) is not None:
                 cur["cooldown_minutes"] = max(0, a.cooldown)
-            for flag, k, empty in (("topics", "topics", "all"), ("exclude", "exclude", "none")):
+            if getattr(a, "model", None) is not None:
+                cur["model"] = "" if a.model in ("default", "") else a.model
+            for rx in getattr(a, "routine", None) or []:
+                if rx != "none":
+                    re.compile(rx)  # re.error -> exit 2, config untouched
+            for flag, k, empty in (("topics", "topics", "all"), ("exclude", "exclude", "none"),
+                                   ("routine", "routine", "none")):
                 v = getattr(a, flag, None)
                 if v is not None:
                     cur[k] = [] if v == [empty] else v
@@ -257,6 +294,6 @@ def main(cfg: dict, a) -> int:
         if a.action != "show":
             print("# applies to the next notify; no restart needed", file=sys.stderr)
         return 0
-    except (GroupError, ValueError, OSError) as e:
+    except (GroupError, ValueError, OSError, re.error) as e:
         print(f"claude-tg triage: {e}", file=sys.stderr)
         return 2

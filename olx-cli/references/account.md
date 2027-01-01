@@ -13,10 +13,10 @@
   - `browser_launch_prefix`: argv before the Chrome command, placeholders `{ts}` `{display}` `{path}` `{cwd}`.
 - Headless Linux host: install `xdotool` (`apt install xdotool`). Sessions share one Xvfb display with no window manager, so another session's browser can bury this one; before every exit 5 the CLI raises its own window (`xdotool windowraise`). Missing xdotool → a `# ` stderr note, the command still works.
 - Headless Linux host run by a bot (`claude -p` per message kills the process tree): start Chrome in its own unit:
-  `["systemd-run", "--user", "--unit=olx-browser-{ts}", "--setenv=DISPLAY={display}", "--setenv=PATH={path}", "--working-directory={cwd}"]`. The CLI sets `XDG_RUNTIME_DIR` when missing. Stop: `systemctl --user stop 'olx-browser-*'`.
+  `["systemd-run", "--user", "--unit=olx-browser-{ts}", "--setenv=DISPLAY={display}", "--setenv=PATH={path}", "--working-directory={cwd}"]`. The CLI sets `XDG_RUNTIME_DIR` when missing. Stop: `systemctl --user stop 'olx-browser-*'`. To survive reboots instead, run Chrome (same profile + port) as an enabled `systemctl --user` service and set the prefix to `["sh", "-c", "exec systemctl --user start <unit>", "x"]` (the CLI's Chrome argv lands in ignored `sh` args).
 - Desktop (Mac): no config needed; the headed window opens on screen.
 - One action at a time per session: commands share a lock; a second one waits up to 300 s. A Chrome of another profile on the port → exit 1, never driven (seen: a scheduled job's Chrome on 9335).
-- Keep-alive: schedule `olx login --keepalive` every few hours (clockmaster): checks in a fresh tab, closed when signed in, the user's tab stays; busy → skipped, exit 0; signed out → exit 5 (notify the user). `access_token` lives 24 h, the `login.olx.<tld>` session 29 days: a visit within that renews it.
+- Keep-alive: schedule `olx login --keepalive` every few hours (clockmaster): checks in a fresh tab, closed when signed in, the user's tab stays; busy → skipped, exit 0; signed out → exit 5 (notify the user). `access_token` lives 24 h; the login itself (cookie `cognito`) has a hard 30-day lifetime from sign-in: visits do not extend it, the user signs in again about monthly.
 
 ## How it works (seen live on olx.pt; the EU sites share one frontend)
 
